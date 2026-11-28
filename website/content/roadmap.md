@@ -11,9 +11,9 @@ Since then:
 - **Watching agents** shipped in three stages: `acctl ui` with live screens (screenshots that never wake a paused sandbox), a per-sandbox activity log with a streaming events API and timeline, and a live VNC view with human takeover that locks out agent input. See [Watching agents](ui.html).
 - **A stable endpoint** is live at `https://agents.tryfleet.app`, through a named Cloudflare tunnel with a root-only token. The long smoke test passes through it: auth, create, WebSocket exec, egress denial, `pip install`, uploads, a silent 130-second command and MCP. Metrics stay private.
 - **Benchmarks** from `acbench`, with raw samples in the repository: sandbox to first command p50 75.5 ms (Docker 895 ms on the same host), exec p50 4.06 ms. The run found and fixed a race starting VMs in parallel. See [Benchmarks](benchmarks.html).
-- **Releases v0.1.0 and v0.1.1** ship an installable server bundle and `acctl` for macOS and Linux (arm64 and x86_64). The release binaries passed the client end-to-end test on macOS arm64, macOS x86_64 and Linux x86_64; CI checks Linux arm64 natively. The development service runs the released bundle.
+- **Releases v0.1.0 to v0.1.2** ship an installable server bundle and `acctl` for macOS and Linux (arm64 and x86_64). The release binaries passed the client end-to-end test on macOS arm64, macOS x86_64 and Linux x86_64; CI checks Linux arm64 natively. The development service runs the released bundle.
 - **Desktop fonts:** Chinese, Japanese, Korean and emoji render in the desktop browser.
-- **Restarts keep sandboxes:** acd checkpoints running and paused sandboxes on shutdown and restores them on start under the same ID, and user snapshots persist on disk. Integration tests restart a daemon with live VMs and check that a background process keeps counting and the egress policy holds.
+- **Restarts keep sandboxes:** acd checkpoints running and paused sandboxes on shutdown and restores them on start under the same ID, and user snapshots persist on disk. Integration tests restart a daemon with live VMs and check that a background process keeps counting and the egress policy holds. On the live service (v0.1.2), `systemctl restart acd` brought a sandbox back through the tunnel in 1.4 s with its files, a running background process and working egress.
 
 The development service runs with the Ubuntu 24.04 base image, networking enabled, and a pool of four. Lint, unit tests and KVM integration tests (including a real live-view session) pass on the development host, where they run over SSH; there is no self-hosted CI runner. GitHub Actions runs CI and publishes this site again, on GitHub's free standard runners. The project is licensed Apache-2.0. The existing implementation-plan checkboxes are historical and do not reflect the completed state.
 
@@ -23,7 +23,7 @@ Named keys exist for the operator and for testing, each stored root-only on the 
 
 **Done when:** each agent has its own key and ownership isolation is verified across keys (the API tests already check that keys can't see each other's sandboxes).
 
-Also on the deployment: turn off Cloudflare's Browser Integrity Check for the API hostname, which rejects Python's `urllib` client (see [Deployment](deploy.html)), and release v0.1.2 with checkpointed restarts and upgrade the development service to it.
+Also on the deployment: turn off Cloudflare's Browser Integrity Check for the API hostname, which rejects Python's `urllib` client (see [Deployment](deploy.html)).
 
 ## 2. Keep sandboxes running through a restart (design B)
 
