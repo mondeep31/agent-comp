@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/api"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
@@ -329,4 +330,62 @@ func (c *Client) Screenshot(ctx context.Context, id string, opts sandbox.Screens
 func (c *Client) Computer(ctx context.Context, id string, a *sandbox.ComputerAction) (*sandbox.ComputerResult, error) {
 	var out sandbox.ComputerResult
 	return &out, c.json(ctx, http.MethodPost, sb(id, "/computer"), nil, a, &out)
+}
+
+// Events returns a page of a sandbox's activity after seq `after` (0 for the
+// oldest retained); limit 0 means the server's maximum.
+func (c *Client) Events(ctx context.Context, id string, after uint64, limit int) (*api.EventList, error) {
+	q := url.Values{}
+	if after > 0 {
+		q.Set("after", strconv.FormatUint(after, 10))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out api.EventList
+	return &out, c.json(ctx, http.MethodGet, sb(id, "/events"), q, nil, &out)
+}
+
+// FollowEvents streams a sandbox's activity after seq `after` to fn until ctx
+// ends, fn returns an error, or the sandbox stops (then it returns nil).
+// truncated is called if events after `after` were already dropped.
+func (c *Client) FollowEvents(ctx context.Context, id string, after uint64, fn func(activity.Event) error, truncated func()) error {
+	u := strings.Replace(c.base, "http", "ws", 1) + sb(id, "/events/ws")
+	if after > 0 {
+		u += "?after=" + strconv.FormatUint(after, 10)
+	}
+	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{ //nolint:bodyclose // the library owns the handshake body
+		HTTPClient: c.http,
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.token}},
+	})
+	if err != nil {
+		if resp != nil && resp.StatusCode >= 300 {
+			return &Error{Status: resp.StatusCode, Code: "http_" + strconv.Itoa(resp.StatusCode), Message: err.Error()}
+		}
+		return err
+	}
+	defer func() { _ = conn.CloseNow() }()
+	for {
+		var m api.WSActivity
+		if err := wsjson.Read(ctx, conn, &m); err != nil {
+			if websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+				return nil
+			}
+			return err
+		}
+		switch m.Type {
+		case api.WSEvent:
+			if m.Event != nil {
+				if err := fn(*m.Event); err != nil {
+					return err
+				}
+			}
+		case api.WSTruncated:
+			if truncated != nil {
+				truncated()
+			}
+		case api.WSEnd:
+			return nil
+		}
+	}
 }

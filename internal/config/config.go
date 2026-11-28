@@ -27,6 +27,17 @@ type Config struct {
 	Pool          Pool            `yaml:"pool"`
 	Network       Network         `yaml:"network"`
 	Auth          Auth            `yaml:"auth"`
+	Activity      Activity        `yaml:"activity"`
+}
+
+// Activity configures each sandbox's in-memory activity log (commands, file
+// transfers, screen actions), which watchers read through the events API.
+type Activity struct {
+	// MaxEvents is how many recent events each sandbox keeps.
+	MaxEvents int `yaml:"max_events"`
+	// RedactText records only the length of text typed on a screen, not the
+	// text itself.
+	RedactText bool `yaml:"redact_text"`
 }
 
 // Firecracker configures the VMM. Every VM always runs under jailer: snapshot
@@ -197,7 +208,8 @@ func Default() Config {
 			Nameservers: []string{"8.8.8.8", "1.0.0.1"},
 			DenyCIDRs:   DefaultDenyCIDRs(),
 		},
-		Auth: Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
+		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
+		Activity: Activity{MaxEvents: 1000},
 	}
 }
 
@@ -326,6 +338,8 @@ func (c *Config) Validate() error {
 	check(l.MaxFileBytes > 0, "limits.max_file_bytes must be > 0")
 	check(l.MaxExecTimeout > 0, "limits.max_exec_timeout must be > 0")
 	check(l.RequestsPerSecond > 0 && l.RequestBurst >= 1, "limits.requests_per_second must be > 0 and limits.request_burst >= 1")
+
+	check(c.Activity.MaxEvents >= 1 && c.Activity.MaxEvents <= 100000, "activity.max_events must be in [1, 100000]")
 
 	check(c.Pool.Size >= 0, "pool.size must be >= 0")
 	check(c.Pool.RefillConcurrency >= 1, "pool.refill_concurrency must be >= 1")

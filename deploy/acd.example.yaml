@@ -76,3 +76,10 @@ auth:
   #   acctl keygen -append /etc/agent-comp/api-keys NAME
   # then reload with: systemctl reload acd (SIGHUP).
   api_keys_file: /etc/agent-comp/api-keys
+
+# Each sandbox keeps its recent activity (commands, file transfers, screen
+# actions, lifecycle) in memory for acctl ui and GET /v1/sandboxes/{id}/events.
+activity:
+  max_events: 1000
+  # true records only the length of text typed on a screen, not the text.
+  redact_text: false

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/guest"
 )
 
@@ -97,7 +98,10 @@ func (m *Manager) Exec(ctx context.Context, owner, id string, req *ExecRequest) 
 		stdin = strings.NewReader(req.Stdin)
 	}
 	stdout, stderr := NewCappedBuffer(limit), NewCappedBuffer(limit)
-	exit, err := c.Run(ctx, start, stdin, stdout, stderr)
+	ev := m.record(owner, id, activity.Event{Kind: activity.KindExec, Command: commandText(req), Cwd: req.Cwd})
+	outN, errN := &countingWriter{w: stdout}, &countingWriter{w: stderr}
+	exit, err := c.Run(ctx, start, stdin, outN, errN)
+	m.recordExit(owner, id, ev.Seq, exit, err, outN, errN)
 	if err != nil {
 		return nil, guestErr(err)
 	}
@@ -124,12 +128,30 @@ func (m *Manager) StartExec(ctx context.Context, owner, id string, req *ExecRequ
 	if err != nil {
 		return nil, nil, err
 	}
-	p, err = c.Start(ctx, start, stdout, stderr)
+	ev := m.record(owner, id, activity.Event{Kind: activity.KindExec, Command: commandText(req), Cwd: req.Cwd, Streaming: true})
+	outN, errN := &countingWriter{w: stdout}, &countingWriter{w: stderr}
+	p, err = c.Start(ctx, start, outN, errN)
 	if err != nil {
 		done()
+		m.recordExit(owner, id, ev.Seq, nil, err, outN, errN)
 		return nil, nil, guestErr(err)
 	}
+	go func() {
+		exit, err := p.Wait()
+		m.recordExit(owner, id, ev.Seq, exit, err, outN, errN)
+	}()
 	return p, done, nil
+}
+
+func (m *Manager) recordExit(owner, id string, ref uint64, exit *agentdv1.ExecExit, err error, stdout, stderr *countingWriter) {
+	e := activity.Event{Kind: activity.KindExecExit, Ref: ref, StdoutBytes: stdout.n.Load(), StderrBytes: stderr.n.Load()}
+	if err != nil {
+		e.Error = errText(guestErr(err))
+	} else {
+		code := exit.GetExitCode()
+		e.ExitCode, e.Signal, e.TimedOut, e.DurationMs = &code, exit.GetSignal(), exit.GetTimedOut(), exit.GetDurationMs()
+	}
+	m.record(owner, id, e)
 }
 
 // CappedBuffer keeps the first max bytes written and discards the rest.
@@ -242,9 +264,15 @@ func (m *Manager) ReadFile(ctx context.Context, owner, id, p string, w io.Writer
 	}
 	defer done()
 	fi, err := c.ReadFile(ctx, p, uint64(m.opts.Limits.MaxFileBytes), w) //nolint:gosec // validated > 0
+	ev := activity.Event{Kind: activity.KindFileRead, Path: activity.Truncate(p, 1024)}
 	if err != nil {
-		return FileEntry{}, guestErr(err)
+		err = guestErr(err)
+		ev.Error = errText(err)
+		m.record(owner, id, ev)
+		return FileEntry{}, err
 	}
+	ev.Size = int64(fi.GetSize()) //nolint:gosec // bounded by max_file_bytes
+	m.record(owner, id, ev)
 	return entry(fi), nil
 }
 
@@ -263,12 +291,20 @@ func (m *Manager) WriteFile(ctx context.Context, owner, id, p string, mode uint3
 	defer done()
 	limited := &limitReader{r: r, left: m.opts.Limits.MaxFileBytes}
 	fi, err := c.WriteFile(ctx, &agentdv1.WriteFile{Path: p, Mode: mode, CreateParents: true, Append: appendTo}, limited)
-	if limited.exceeded {
-		return FileEntry{}, fmt.Errorf("%w: file exceeds %d bytes", ErrTooLarge, m.opts.Limits.MaxFileBytes)
+	switch {
+	case limited.exceeded:
+		err = fmt.Errorf("%w: file exceeds %d bytes", ErrTooLarge, m.opts.Limits.MaxFileBytes)
+	case err != nil:
+		err = guestErr(err)
 	}
+	ev := activity.Event{Kind: activity.KindFileWrite, Path: activity.Truncate(p, 1024)}
 	if err != nil {
-		return FileEntry{}, guestErr(err)
+		ev.Error = errText(err)
+		m.record(owner, id, ev)
+		return FileEntry{}, err
 	}
+	ev.Size = int64(fi.GetSize()) //nolint:gosec // bounded by max_file_bytes
+	m.record(owner, id, ev)
 	return entry(fi), nil
 }
 

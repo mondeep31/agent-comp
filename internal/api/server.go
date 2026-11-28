@@ -119,6 +119,8 @@ func (s *Server) Handler() http.Handler {
 		"GET /v1/sandboxes/{id}/stat":       s.stat,
 		"GET /v1/sandboxes/{id}/screenshot": s.screenshot,
 		"POST /v1/sandboxes/{id}/computer":  s.computer,
+		"GET /v1/sandboxes/{id}/events":     s.events,
+		"GET /v1/sandboxes/{id}/events/ws":  s.eventsWS,
 		"GET /v1/snapshots":                 s.listSnapshots,
 		"GET /v1/images":                    s.listImages,
 		"DELETE /v1/snapshots/{id}":         s.deleteSnapshot,

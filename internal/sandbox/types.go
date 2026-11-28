@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/pool"
@@ -101,6 +102,8 @@ type Info struct {
 	StartupMs    int64             `json:"startup_ms"`
 	StopReason   string            `json:"stop_reason,omitempty"`
 	Metadata     map[string]string `json:"metadata,omitempty"`
+	// LastActivity is the newest entry in the sandbox's activity log.
+	LastActivity *activity.Event `json:"last_activity,omitempty"`
 }
 
 // SnapshotInfo describes a user snapshot that new sandboxes can fork from.

@@ -83,11 +83,24 @@ auth:
   #   acctl keygen -append /etc/agent-comp/api-keys NAME
   # then reload with: systemctl reload acd (SIGHUP).
   api_keys_file: /etc/agent-comp/api-keys
+
+# Each sandbox keeps its recent activity (commands, file transfers, screen
+# actions, lifecycle) in memory for acctl ui and GET /v1/sandboxes/{id}/events.
+activity:
+  max_events: 1000
+  # true records only the length of text typed on a screen, not the text.
+  redact_text: false
 ```
 
 ## Operational behavior
 
 Key reload uses SIGHUP (`systemctl reload acd`). Configuration changes requiring a service restart also terminate live sandboxes and user snapshots. The installer preserves existing configuration files, so review new defaults when upgrading.
+
+## Activity log
+
+Every sandbox keeps its last `activity.max_events` events in memory: the commands it ran (the command line, exit code, duration and output sizes, never the output), the files read and written (path and size), every screen action, and lifecycle changes. They power the timeline in `acctl ui`, `acctl events` and the [events API](api.html#activity). Like sandboxes, the log lives only as long as acd runs.
+
+Text typed on a screen is recorded up to 256 characters, which is useful for following an agent but may capture whatever it types, including passwords. Set `activity.redact_text: true` to record only how many characters were typed. Commands are recorded in full (up to 1 KiB), so keep secrets out of command lines and pass them through `env` instead.
 
 ## Sizing and quotas
 

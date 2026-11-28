@@ -69,6 +69,7 @@ MCP:
 Watching:
   ui [-addr 127.0.0.1:PORT] [-no-open]
                                 open a local web UI with live screens of your sandboxes
+  events [-f] [-after SEQ] ID   show what happened in a sandbox (-f: keep following)
 
   version
 `
@@ -226,6 +227,8 @@ func run(ctx context.Context, args []string) error {
 		return printJSON(list)
 	case "screenshot":
 		return screenshot(ctx, c, args)
+	case "events":
+		return events(ctx, c, args)
 	case "computer":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: acctl computer ID ACTION [JSON]")

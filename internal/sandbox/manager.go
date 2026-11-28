@@ -16,6 +16,7 @@ import (
 	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/guest"
@@ -40,6 +41,8 @@ type Options struct {
 	// Defaults supplies TTL and idle timeout; shapes come from each ImageSpec.
 	Defaults config.SandboxDefaults
 	Limits   config.Limits
+	// Activity sizes each sandbox's activity log; zero values take defaults.
+	Activity config.Activity
 	// SnapshotDir holds user snapshots. It is wiped at startup: sandboxes and
 	// snapshots do not survive an acd restart in v1.
 	SnapshotDir string
@@ -68,6 +71,21 @@ type sandbox struct {
 	inst      *pool.Instance
 	active    int
 	stoppedAt time.Time
+	// events never changes after creation and has its own lock.
+	events *activity.Log
+}
+
+// view is the sandbox's Info with its latest activity. sb.mu is held.
+func (sb *sandbox) view() Info {
+	info := sb.info
+	if e, ok := sb.events.Last(); ok {
+		info.LastActivity = &e
+	}
+	return info
+}
+
+func (sb *sandbox) lifecycle(state State, reason string) {
+	sb.events.Append(activity.Event{Kind: activity.KindLifecycle, State: string(state), Reason: reason})
 }
 
 type userSnapshot struct {
@@ -101,6 +119,9 @@ func New(opts Options) (*Manager, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.Activity.MaxEvents <= 0 {
+		opts.Activity.MaxEvents = config.Default().Activity.MaxEvents
 	}
 	if _, ok := opts.Images[opts.DefaultImage]; !ok {
 		return nil, fmt.Errorf("sandbox: default image %q is not configured", opts.DefaultImage)
@@ -324,6 +345,12 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
 		StartupMs:    now.Sub(start).Milliseconds(),
 		Metadata:     maps.Clone(req.Metadata),
 	}}
+	sb.events = activity.NewLog(m.opts.Activity.MaxEvents, m.opts.Now)
+	if p.fork != "" {
+		sb.lifecycle(StateRunning, "forked from "+p.fork)
+	} else {
+		sb.lifecycle(StateRunning, "created")
+	}
 
 	m.mu.Lock()
 	if m.closed {
@@ -338,7 +365,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
 	m.log.Info("sandbox created", "id", sb.info.ID, "owner", req.Owner, "key", p.key.String(),
 		"warm", inst.Warm, "fork", p.fork, "startup_ms", sb.info.StartupMs)
 	m.emit(Event{Sandbox: sb.info.ID, Owner: req.Owner, From: StateCreating, To: StateRunning, Warm: inst.Warm, Fork: p.fork != "", Elapsed: now.Sub(start)})
-	return sb.info, nil
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	return sb.view(), nil
 }
 
 // configure gives a freshly restored VM its own identity.
@@ -385,6 +414,9 @@ func (m *Manager) stopLocked(ctx context.Context, sb *sandbox, reason string) {
 	}
 	m.log.Info("sandbox stopped", "id", sb.info.ID, "reason", reason)
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: from, To: StateStopped, Reason: reason})
+	sb.lifecycle(StateStopped, reason)
+	// Watchers' streams end here; the events stay readable while the record does.
+	sb.events.Close()
 }
 
 func (m *Manager) lookup(owner, id string) (*sandbox, error) {
@@ -404,7 +436,7 @@ func (m *Manager) Get(owner, id string) (Info, error) {
 	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	return sb.info, nil
+	return sb.view(), nil
 }
 
 // List returns the owner's sandboxes, newest first.
@@ -420,7 +452,7 @@ func (m *Manager) List(owner string) []Info {
 	out := make([]Info, 0, len(mine))
 	for _, sb := range mine {
 		sb.mu.Lock()
-		out = append(out, sb.info)
+		out = append(out, sb.view())
 		sb.mu.Unlock()
 	}
 	slices.SortFunc(out, func(a, b Info) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -491,6 +523,7 @@ func (m *Manager) resumeLocked(ctx context.Context, sb *sandbox, reason string) 
 	sb.info.LastActiveAt = m.opts.Now()
 	m.syncClock(ctx, sb)
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: StatePaused, To: StateRunning, Reason: reason})
+	sb.lifecycle(StateRunning, reason)
 	return nil
 }
 
@@ -518,6 +551,7 @@ func (m *Manager) pauseLocked(ctx context.Context, sb *sandbox, reason string) e
 	}
 	sb.info.State = StatePaused
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: StateRunning, To: StatePaused, Reason: reason})
+	sb.lifecycle(StatePaused, reason)
 	return nil
 }
 
@@ -540,7 +574,7 @@ func (m *Manager) Pause(ctx context.Context, owner, id string) (Info, error) {
 			return Info{}, err
 		}
 	}
-	return sb.info, nil
+	return sb.view(), nil
 }
 
 func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
@@ -559,7 +593,7 @@ func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
 	default:
 		return Info{}, fmt.Errorf("%w: sandbox is %s", ErrConflict, sb.info.State)
 	}
-	return sb.info, nil
+	return sb.view(), nil
 }
 
 // Delete destroys the sandbox and forgets it.
@@ -645,6 +679,7 @@ func (m *Manager) Snapshot(ctx context.Context, owner, id string) (SnapshotInfo,
 	m.snapshots[snapID] = us
 	m.smu.Unlock()
 	m.log.Info("snapshot created", "snapshot", snapID, "sandbox", id, "owner", owner)
+	sb.events.Append(activity.Event{Kind: activity.KindLifecycle, State: string(sb.info.State), Reason: "snapshot " + snapID})
 	return us.info, nil
 }
 

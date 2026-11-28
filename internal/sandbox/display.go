@@ -7,6 +7,7 @@ import (
 	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/config"
 )
 
@@ -140,6 +141,14 @@ func (m *Manager) Screenshot(ctx context.Context, owner, id string, opts Screens
 	}
 	defer done()
 	info, data, err := c.Screenshot(ctx, req)
+	if !opts.Observe {
+		// Watchers are not part of the story; the agent looking is.
+		ev := activity.Event{Kind: activity.KindComputer, Action: ActionScreenshot, Coordinate: opts.Region}
+		if err != nil {
+			ev.Error = errText(guestErr(err))
+		}
+		m.record(owner, id, ev)
+	}
 	if err != nil {
 		return nil, guestErr(err)
 	}
@@ -189,7 +198,7 @@ func region(r []int, d *config.Display) (*agentdv1.Region, error) {
 }
 
 // Computer runs one computer-use action.
-func (m *Manager) Computer(ctx context.Context, owner, id string, a *ComputerAction) (*ComputerResult, error) {
+func (m *Manager) Computer(ctx context.Context, owner, id string, a *ComputerAction) (_ *ComputerResult, err error) {
 	d, err := m.display(owner, id)
 	if err != nil {
 		return nil, err
@@ -215,6 +224,11 @@ func (m *Manager) Computer(ctx context.Context, owner, id string, a *ComputerAct
 		return nil, err
 	}
 	defer done()
+	ev := m.computerEvent(a)
+	defer func() {
+		ev.Error = errText(err)
+		m.record(owner, id, ev)
+	}()
 	res, err := c.Input(ctx, &agentdv1.Input{Events: events})
 	if err != nil {
 		return nil, guestErr(err)

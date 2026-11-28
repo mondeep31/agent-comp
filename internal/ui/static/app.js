@@ -62,6 +62,53 @@ function until(iso) {
   return `in ${(s / 3600).toFixed(1)}h`;
 }
 
+function fmtBytes(n) {
+  if (!n) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1 << 20) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / (1 << 20)).toFixed(1)} MiB`;
+}
+
+function fmtMs(ms) {
+  if (ms == null) return "";
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+// summarize describes an event in one line: [label, text].
+function summarize(e) {
+  switch (e.kind) {
+    case "exec":
+      return ["run", e.command + (e.cwd ? `  (in ${e.cwd})` : "")];
+    case "exec_exit":
+      return ["exit", exitText(e)];
+    case "file_write":
+      return ["write", `${e.path} (${fmtBytes(e.size)})`];
+    case "file_read":
+      return ["read", `${e.path} (${fmtBytes(e.size)})`];
+    case "computer": {
+      let t = e.action.replaceAll("_", " ");
+      if (e.start_coordinate) t += ` from ${e.start_coordinate.join(",")}`;
+      if (e.coordinate) t += ` ${e.action === "zoom" || e.action === "screenshot" ? "region " : "at "}${e.coordinate.join(",")}`;
+      if (e.text) t += ` “${e.text.replaceAll("\n", "⏎").replaceAll("\t", "⇥")}”`;
+      else if (e.text_len) t += ` (${e.text_len} characters, redacted)`;
+      return ["screen", t];
+    }
+    case "lifecycle":
+    case "control":
+      return [e.kind === "control" ? "control" : "state", e.state + (e.reason ? `: ${e.reason}` : "")];
+    default:
+      return [e.kind, ""];
+  }
+}
+
+function exitText(e) {
+  if (e.error) return `error: ${e.error}`;
+  let t = e.timed_out ? "timed out" : e.signal ? `killed (signal ${e.signal})` : `exit ${e.exit_code}`;
+  t += ` · ${fmtMs(e.duration_ms)}`;
+  if (e.stdout_bytes || e.stderr_bytes) t += ` · ${fmtBytes(e.stdout_bytes)} out, ${fmtBytes(e.stderr_bytes)} err`;
+  return t;
+}
+
 // Feed keeps an <img> showing a sandbox's screen at a fixed rate. It waits
 // for each frame before asking for the next, pauses while the tab is hidden
 // and keeps the last frame when the sandbox is not running.
@@ -195,8 +242,9 @@ function card(sb) {
   const id = el("span", { class: "id" }, sb.id);
   const pill = el("span", { class: "pill" });
   const sub = el("div", { class: "sub" });
+  const last = el("div", { class: "last" });
   const node = el("a", { class: "card", href: `#/sb/${sb.id}` },
-    thumb, el("div", { class: "meta" }, el("div", { class: "row" }, id, pill), sub));
+    thumb, el("div", { class: "meta" }, el("div", { class: "row" }, id, pill), sub, last));
 
   let feed = null;
   if (sb.display) {
@@ -213,6 +261,12 @@ function card(sb) {
       pill.textContent = s.state;
       pill.className = `pill state-${s.state}`;
       sub.textContent = `${s.image} · ${s.vcpu} vCPU · ${s.memory_mib} MiB · started ${ago(s.created_at)} · expires ${until(s.expires_at)}`;
+      if (s.last_activity) {
+        const [label, text] = summarize(s.last_activity);
+        last.textContent = `${ago(s.last_activity.time)} · ${label} ${text}`;
+      } else {
+        last.textContent = "";
+      }
       feed?.setRunning(s.state === "running");
     },
   };
@@ -227,13 +281,31 @@ function showDetail(id) {
   const screen = el("div", { class: "screen" });
   const dl = el("dl");
   const info = el("section", { class: "panel" }, el("h2", {}, "Sandbox"), dl);
-  const activity = el("section", { class: "panel" }, el("h2", {}, "Activity"),
-    el("p", { class: "soon" }, "The activity timeline is coming next."));
+  const marker = el("div", { class: "marker", hidden: "" });
+  const stage = el("div", { class: "stage" }, img, marker);
+  const timeline = new Timeline(id, (e) => showMarker(e));
+  const activity = el("section", { class: "panel timeline" }, el("h2", {}, "Activity"), timeline.node);
   $view.replaceChildren(el("div", { class: "detail" }, screen, el("div", { class: "side" }, info, activity)));
 
   let feed = null;
   let timer = null;
   let stopped = false;
+  let display = null;
+  let markerTimer = null;
+
+  // showMarker points at where a screen action happened.
+  function showMarker(e) {
+    const c = e.coordinate;
+    if (!display || !c || e.kind !== "computer" || e.action === "zoom" || e.action === "screenshot") return;
+    marker.style.left = `${(c[0] / display.width) * 100}%`;
+    marker.style.top = `${(c[1] / display.height) * 100}%`;
+    marker.hidden = false;
+    marker.classList.remove("pulse");
+    void marker.offsetWidth; // restart the animation
+    marker.classList.add("pulse");
+    clearTimeout(markerTimer);
+    markerTimer = setTimeout(() => { marker.hidden = true; }, 2500);
+  }
 
   function fill(sb) {
     const rows = [
@@ -259,7 +331,9 @@ function showDetail(id) {
       fill(sb);
       setStatus(`updated ${new Date().toLocaleTimeString()}`);
       if (sb.display && !feed) {
-        screen.append(img, note);
+        display = sb.display;
+        stage.style.aspectRatio = `${display.width} / ${display.height}`;
+        screen.append(stage, note);
         feed = new Feed(id, img, note, { fps: DETAIL_FPS, quality: 75 });
         feed.start();
       } else if (!sb.display && !screen.childElementCount) {
@@ -281,9 +355,105 @@ function showDetail(id) {
   teardown = () => {
     stopped = true;
     clearTimeout(timer);
+    clearTimeout(markerTimer);
     feed?.stop();
+    timeline.stop();
   };
   refresh();
+  timeline.start();
+}
+
+// ---- Timeline ---------------------------------------------------------------
+
+const TIMELINE_MAX = 500;
+
+// Timeline streams a sandbox's activity, newest first. A command's exit is
+// folded into its row. Live screen actions call onAction, so the screen can
+// show where they happened; clicking a row does the same.
+class Timeline {
+  constructor(id, onAction) {
+    this.id = id;
+    this.onAction = onAction;
+    this.last = 0;
+    this.rows = new Map(); // exec seq -> row element
+    this.ws = null;
+    this.retry = null;
+    this.stopped = false;
+    this.list = el("ol", { class: "events" });
+    this.state = el("p", { class: "soon" }, "Connecting…");
+    this.node = el("div", {}, this.state, this.list);
+  }
+
+  start() { this.connect(); }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.retry);
+    this.ws?.close();
+  }
+
+  connect() {
+    if (this.stopped) return;
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/api/sandboxes/${encodeURIComponent(this.id)}/events/ws?after=${this.last}`);
+    this.ws = ws;
+    let backlog = true;
+    ws.onopen = () => {
+      this.state.textContent = this.list.childElementCount ? "" : "No activity yet.";
+      // The backlog arrives in one burst; markers are only for live actions.
+      setTimeout(() => { backlog = false; }, 300);
+    };
+    ws.onmessage = (m) => {
+      let msg;
+      try { msg = JSON.parse(m.data); } catch { return; }
+      if (msg.type === "event" && msg.event) {
+        this.add(msg.event, !backlog);
+      } else if (msg.type === "truncated") {
+        this.list.append(el("li", { class: "ev note" }, "Older events were dropped from the log."));
+      } else if (msg.type === "end") {
+        this.stopped = true;
+        this.state.textContent = "The sandbox stopped.";
+      }
+    };
+    ws.onclose = () => {
+      if (this.stopped) return;
+      this.state.textContent = "Reconnecting…";
+      this.retry = setTimeout(() => this.connect(), 2000);
+    };
+  }
+
+  add(e, live) {
+    if (e.seq <= this.last) return;
+    this.last = e.seq;
+    this.state.textContent = "";
+    if (e.kind === "exec_exit" && this.rows.has(e.ref)) {
+      const row = this.rows.get(e.ref);
+      const res = row.querySelector(".result");
+      res.textContent = exitText(e);
+      res.className = `result ${e.error || e.timed_out || e.signal || e.exit_code ? "bad" : "ok"}`;
+      this.rows.delete(e.ref);
+      return;
+    }
+    const [label, text] = summarize(e);
+    const time = el("time", { datetime: e.time }, new Date(e.time).toLocaleTimeString());
+    const body = el("span", { class: "text" }, text);
+    const row = el("li", { class: `ev kind-${e.kind}` }, time, el("span", { class: "label" }, label), body);
+    if (e.error && e.kind !== "exec_exit") row.append(el("span", { class: "result bad" }, e.error));
+    if (e.kind === "exec") {
+      row.append(el("span", { class: "result running" }, e.streaming ? "running (interactive)" : "running…"));
+      this.rows.set(e.seq, row);
+    }
+    if (e.kind === "computer" && e.coordinate && e.action !== "zoom" && e.action !== "screenshot") {
+      row.classList.add("pointable");
+      row.tabIndex = 0;
+      row.title = "Show where on the screen";
+      row.addEventListener("click", () => this.onAction(e));
+      row.addEventListener("keydown", (k) => { if (k.key === "Enter") this.onAction(e); });
+    }
+    this.list.prepend(row);
+    while (this.list.childElementCount > TIMELINE_MAX) this.list.lastElementChild.remove();
+    if (live) this.onAction(e);
+  }
 }
 
 window.addEventListener("hashchange", route);

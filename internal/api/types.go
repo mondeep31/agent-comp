@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"github.com/mondeep31/agent-comp/internal/activity"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
 
@@ -107,4 +108,30 @@ type WSMessage struct {
 
 	// error
 	Error *ErrorDetail `json:"error,omitempty"`
+}
+
+// EventList is GET /v1/sandboxes/{id}/events. Pass Next as after to continue.
+// Truncated means events after `after` were already dropped from the log.
+type EventList struct {
+	Events    []activity.Event `json:"events"`
+	Next      uint64           `json:"next"`
+	Truncated bool             `json:"truncated,omitempty"`
+}
+
+// Activity stream, at GET /v1/sandboxes/{id}/events/ws?after=SEQ. The server
+// sends the backlog after SEQ, then each new event as it happens:
+//
+//	{"type": "event", "event": {...}}
+//	{"type": "truncated"}   events after SEQ were already dropped
+//	{"type": "end"}         the sandbox stopped; the socket closes
+const (
+	WSEvent     = "event"
+	WSTruncated = "truncated"
+	WSEnd       = "end"
+)
+
+// WSActivity is one message on the activity stream.
+type WSActivity struct {
+	Type  string          `json:"type"`
+	Event *activity.Event `json:"event,omitempty"`
 }

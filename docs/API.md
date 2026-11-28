@@ -165,6 +165,49 @@ acctl computer "$id" type '{"text": "example.com\n"}'
 acctl screenshot -o screen.png "$id"
 ```
 
+## Activity
+
+acd keeps each sandbox's recent activity in memory: commands, file
+transfers, screen actions and lifecycle changes, from the REST API, the
+WebSocket exec and MCP alike. Watchers' screenshots (`observe=1`) are not
+recorded. Every Sandbox object carries its newest event as `last_activity`.
+
+| Method and path | Response |
+| --- | --- |
+| `GET /v1/sandboxes/{id}/events[?after=SEQ][&limit=N]` | `{"events": [Event], "next", "truncated"?}` |
+| `GET /v1/sandboxes/{id}/events/ws[?after=SEQ]` | WebSocket stream |
+
+Events have an increasing `seq`. Pass `next` as `after` to continue a
+listing. A page holds at most 1000 events. `truncated` means events after
+`after` were already dropped (the log keeps `activity.max_events` per
+sandbox).
+
+Every Event has `seq`, `time` and `kind`, plus `error` when the operation
+failed. The other fields depend on the kind:
+
+| `kind` | Fields |
+| --- | --- |
+| `exec` | `command` (up to 1 KiB), `cwd`, `streaming` (WebSocket exec) |
+| `exec_exit` | `ref` (the `exec` event's `seq`), `exit_code`, `signal`, `timed_out`, `duration_ms`, `stdout_bytes`, `stderr_bytes` |
+| `file_read`, `file_write` | `path`, `size` |
+| `computer` | `action`, `coordinate` (the region for `zoom` and `screenshot`), `start_coordinate`, `text`, `text_len` |
+| `lifecycle` | `state`, `reason` |
+
+Command output is never recorded. Typed text is recorded up to 256
+characters unless the operator sets `activity.redact_text`, which keeps only
+`text_len`.
+
+The stream sends JSON messages: `{"type": "event", "event": Event}` for the
+backlog after `after` and then for each new event, `{"type": "truncated"}` if
+older events were dropped, and `{"type": "end"}` when the sandbox stops,
+after which the server closes the socket. Reconnect with `after` set to the
+last `seq` you saw to resume without gaps. The server pings every 20 s.
+
+```sh
+acctl events "$id"       # everything the log still holds
+acctl events -f "$id"    # and keep following
+```
+
 ## Snapshots
 
 A snapshot captures a sandbox's memory and disk. `POST /v1/sandboxes` with

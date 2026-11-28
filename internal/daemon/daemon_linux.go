@@ -135,6 +135,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		DefaultImage: cfg.Images[0].Name,
 		Defaults:     cfg.Sandbox,
 		Limits:       cfg.Limits,
+		Activity:     cfg.Activity,
 		SnapshotDir:  filepath.Join(cfg.DataDir, "snapshots"),
 		Logger:       log,
 		Events:       d.metrics.SandboxEvent,
