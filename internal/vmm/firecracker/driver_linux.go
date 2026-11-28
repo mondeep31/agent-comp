@@ -347,14 +347,25 @@ func (m *jailedVM) prepareRoot(uid int, links map[string]string, overlay string)
 	return os.Chown(dst, uid, uid)
 }
 
+// waitForSocket waits until Firecracker accepts connections on its API
+// socket. The socket file appears at bind(), before listen(): a connection in
+// between is refused, which under load (many VMs starting at once) is long
+// enough to lose a race. So it waits for a successful connect, not the file.
 func waitForSocket(ctx context.Context, path string, done <-chan struct{}) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tick := time.NewTicker(2 * time.Millisecond)
 	defer tick.Stop()
+	var d net.Dialer
 	for {
 		if _, err := os.Stat(path); err == nil {
-			return nil
+			dctx, dcancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			c, err := d.DialContext(dctx, "unix", path)
+			dcancel()
+			if err == nil {
+				_ = c.Close()
+				return nil
+			}
 		}
 		select {
 		case <-done:
