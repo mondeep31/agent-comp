@@ -56,6 +56,7 @@ build-go:
 	mkdir -p $(BIN)
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acd ./cmd/acd
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acctl ./cmd/acctl
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acbench ./cmd/acbench
 
 build-agentd:
 	mkdir -p $(BIN)
