@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -155,6 +156,14 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	// kept running are adopted; sandboxes saved to disk are restored; any
 	// other leftover VM (a warm pool VM, a half-created sandbox) is stopped.
 	d.manager.AdoptSandboxes(ctx, func(ctx context.Context, id string, key golden.Key) (*pool.Instance, bool, error) {
+		// A VM whose namespace could not be taken over would hold an
+		// address the allocator could hand out again: leave it to be
+		// stopped.
+		if np, ok := netProvider.(*network.Provider); ok {
+			if _, attached := np.Attached(id); !attached {
+				return nil, false, errors.New("its network could not be taken over")
+			}
+		}
 		return vms.Adopt(ctx, id, key)
 	})
 	d.manager.RestoreCheckpoints(ctx)
