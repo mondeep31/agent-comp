@@ -18,7 +18,13 @@ func checkpointFixture(t *testing.T, tweak func(*sandbox.Options)) *fixture {
 	return newFixture(t, func(o *sandbox.Options) {
 		o.CheckpointDir = filepath.Join(filepath.Dir(o.SnapshotDir), "checkpoints")
 		o.CheckpointConcurrency = 2
-		o.FreeBytes = func(string) (uint64, error) { return 1 << 40, nil }
+		// Like statfs, fail for a directory that does not exist.
+		o.FreeBytes = func(p string) (uint64, error) {
+			if _, err := os.Stat(p); err != nil {
+				return 0, err
+			}
+			return 1 << 40, nil
+		}
 		if tweak != nil {
 			tweak(o)
 		}
@@ -261,4 +267,117 @@ func TestCreateAfterCheckpointIsClosed(t *testing.T) {
 	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"}); !errors.Is(err, sandbox.ErrClosed) {
 		t.Fatalf("Create after Checkpoint: %v", err)
 	}
+}
+
+// crashRestart abandons the manager without Checkpoint or Close, like acd
+// being killed: nothing in it runs again, and the next manager sees only
+// what is already on disk. (Crashing the fake VMs instead would let the old
+// manager react to them, which a dead acd cannot.)
+func (f *fixture) crashRestart(t *testing.T) int {
+	t.Helper()
+	m, err := sandbox.New(f.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close(context.Background()) })
+	f.m = m
+	return f.m.RestoreCheckpoints(t.Context())
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestPausedSandboxesSurviveACrash(t *testing.T) {
+	f := checkpointFixture(t, func(o *sandbox.Options) { o.CheckpointPausedAfter = time.Millisecond })
+	paused, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.m, "alice", paused.ID, "/work/state", "kept")
+	if _, err := f.m.Pause(t.Context(), "alice", paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	running, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := filepath.Join(f.opts.CheckpointDir, paused.ID, "meta.json")
+	waitFor(t, "the paused sandbox's checkpoint", func() bool { _, err := os.Stat(saved); return err == nil })
+
+	if n := f.crashRestart(t); n != 1 {
+		t.Fatalf("restored %d after a crash, want 1", n)
+	}
+	got, err := f.m.Get("alice", paused.ID)
+	if err != nil || got.State != sandbox.StatePaused {
+		t.Fatalf("paused sandbox after crash = %+v, %v", got, err)
+	}
+	if v := readFile(t, f.m, "alice", paused.ID, "/work/state"); v != "kept" {
+		t.Fatalf("file = %q", v)
+	}
+	if _, err := f.m.Get("alice", running.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("running sandbox survived a crash: %v", err)
+	}
+}
+
+func TestResumeDropsThePausedCheckpoint(t *testing.T) {
+	f := checkpointFixture(t, func(o *sandbox.Options) { o.CheckpointPausedAfter = time.Millisecond })
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "alice", sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.opts.CheckpointDir, sb.ID)
+	waitFor(t, "the checkpoint", func() bool { _, err := os.Stat(dir); return err == nil })
+	// Work done after the resume must not be rolled back by a stale save.
+	writeFile(t, f.m, "alice", sb.ID, "/work/state", "after resume")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("checkpoint still there after resume: %v", err)
+	}
+	if n := f.crashRestart(t); n != 0 {
+		t.Fatalf("restored %d stale sandboxes", n)
+	}
+}
+
+func TestCleanCheckpointReusesThePausedSave(t *testing.T) {
+	f := checkpointFixture(t, func(o *sandbox.Options) { o.CheckpointPausedAfter = time.Millisecond })
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", Metadata: map[string]string{"v": "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "alice", sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(f.opts.CheckpointDir, sb.ID, "meta.json")
+	waitFor(t, "the checkpoint", func() bool { _, err := os.Stat(meta); return err == nil })
+	snaps := 0
+	for _, vm := range f.src.VMs() {
+		snaps += vm.Snapshots()
+	}
+
+	n, cerr := f.checkpointRestart(t)
+	if cerr != nil || n != 1 {
+		t.Fatalf("checkpoint err = %v, restored = %d", cerr, n)
+	}
+	after := 0
+	for _, vm := range f.src.VMs() {
+		after += vm.Snapshots()
+	}
+	if after != snaps {
+		t.Errorf("shutdown snapshotted a sandbox that was already saved (%d -> %d)", snaps, after)
+	}
+	if got, _ := f.m.Get("alice", sb.ID); got.State != sandbox.StatePaused || got.Metadata["v"] != "1" {
+		t.Fatalf("restored = %+v", got)
+	}
+	// Restored paused sandboxes are saved again, so a later crash keeps them.
+	waitFor(t, "the re-save", func() bool { _, err := os.Stat(meta); return err == nil })
 }

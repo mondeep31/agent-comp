@@ -79,6 +79,34 @@ because acd connected to Firecracker's API socket between its `bind()` and
 `listen()`. The driver now waits for a successful connection instead of the
 socket file.
 
+## Restart with live sandboxes: 2026-11-29
+
+`scripts/host/restart-bench.sh` runs a separate acd (its own data, port,
+network range, uid range and a 7 GiB memory cgroup), fills it with base
+sandboxes (1 vCPU / 128 MiB) plus two desktops (1 GiB), starts a file and a
+background counter in each, then sends SIGTERM and starts acd again. Every
+run restored every sandbox: same file, counter still advancing, egress
+working and the metadata address still blocked. Host
+`dev-nested-comp-agents` (same machine as above, nested virtualization,
+other services running). Raw data:
+[`bench/results/2026-11-29-dev-restart/`](../bench/results/2026-11-29-dev-restart/summary.md).
+
+| Sandboxes | Guest memory | Concurrency 1: save / restore | Concurrency 2 | Concurrency 4 |
+| --- | ---: | ---: | ---: | ---: |
+| 8 + 2 desktops | 3 GiB | 16.4 s / 3.3 s | 30.0 s / 1.5 s | 11.9 s / 0.9 s |
+| 16 + 2 desktops | 4 GiB | 18.2 s / 4.6 s | 18.6 s / 2.0 s | 31.2 s / 1.4 s |
+| 30 + 2 desktops | 5.75 GiB | 28.0 s / 10.0 s | 26.2 s / 5.2 s | 38.8 s / 3.0 s |
+
+Saving is bound by writing guest memory to disk: 100-260 MiB/s whatever
+the concurrency, with wide run-to-run variance from the shared disk.
+Restoring is cheap and does scale with concurrency, since restored VMs read
+memory lazily. Overlays are moved, not copied, so they add nothing. The
+defaults (`shutdown.timeout: 2m`, `concurrency: 2`, `TimeoutStopSec=150s`)
+cover the development service's memory budget (4 GiB committed) with about
+3x headroom at the slowest rate seen. Raise `shutdown.timeout` (and the
+unit's `TimeoutStopSec`) by about 8 s per GiB of committed guest memory on
+hosts with a larger budget or slower disks.
+
 ## Host baseline (Step 0)
 
 Script: `scripts/host/smoke-boot.sh`. Guest: Firecracker CI kernel 6.1.141 with the Ubuntu 24.04 CI rootfs, 1 vCPU, 256 MiB, read-only root, a trivial `/bin/sh` init.

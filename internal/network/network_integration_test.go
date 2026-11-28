@@ -96,6 +96,9 @@ func TestSandboxEgressPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "nft", "delete", "table", "inet", "agentcomp_t").Run()
+	})
 
 	dir := t.TempDir()
 	rootfs := filepath.Join(dir, "rootfs.ext4")

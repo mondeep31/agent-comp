@@ -53,6 +53,11 @@ type Options struct {
 	CheckpointDir string
 	// CheckpointConcurrency bounds sandboxes saved or restored at once.
 	CheckpointConcurrency int
+	// CheckpointPausedAfter saves a sandbox to CheckpointDir once it has
+	// stayed paused this long, so it survives a crash or host reboot, not
+	// only a clean stop. The delay keeps the save (which holds the sandbox)
+	// out of the way of a quick pause and resume. Zero disables it.
+	CheckpointPausedAfter time.Duration
 	// FreeBytes reports free disk space; nil uses the filesystem. For tests.
 	FreeBytes func(path string) (uint64, error)
 	Logger    *slog.Logger
@@ -84,6 +89,11 @@ type sandbox struct {
 	events *activity.Log
 	// control is a person's hold on the screen; see control.go.
 	control control
+	// pauses counts pauses, so a background save can tell whether the pause
+	// it was started for is still the current one.
+	pauses uint64
+	// saved is set while CheckpointDir holds this sandbox's paused state.
+	saved *savedVM
 }
 
 // view is the sandbox's Info with its control state and latest activity.
@@ -422,6 +432,7 @@ func (m *Manager) stopLocked(ctx context.Context, sb *sandbox, reason string) {
 	from := sb.info.State
 	sb.info.State = StateStopped
 	sb.info.StopReason = reason
+	m.dropCheckpoint(sb)
 	sb.stoppedAt = m.opts.Now()
 	if err := sb.inst.Destroy(ctx); err != nil {
 		m.log.Error("destroying sandbox vm", "id", sb.info.ID, "err", err)
@@ -529,6 +540,9 @@ func (m *Manager) Observe(_ context.Context, owner, id string) (c *guest.Client,
 }
 
 func (m *Manager) resumeLocked(ctx context.Context, sb *sandbox, reason string) error {
+	// A running sandbox changes; its paused checkpoint would bring back the
+	// past after a crash.
+	m.dropCheckpoint(sb)
 	if err := sb.inst.VM.Resume(ctx); err != nil {
 		m.stopLocked(context.WithoutCancel(ctx), sb, "resume failed: "+err.Error())
 		return fmt.Errorf("%w: resume failed", ErrConflict)
@@ -564,8 +578,10 @@ func (m *Manager) pauseLocked(ctx context.Context, sb *sandbox, reason string) e
 		return fmt.Errorf("%w: pause failed", ErrConflict)
 	}
 	sb.info.State = StatePaused
+	sb.pauses++
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: StateRunning, To: StatePaused, Reason: reason})
 	sb.lifecycle(StatePaused, reason)
+	m.scheduleSave(ctx, sb)
 	return nil
 }
 

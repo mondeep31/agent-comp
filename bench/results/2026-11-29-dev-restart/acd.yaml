@@ -1,0 +1,38 @@
+listen: 127.0.0.1:18200
+metrics_listen: 127.0.0.1:18201
+data_dir: /var/lib/agent-comp-restart/data
+firecracker:
+  binary: /usr/local/bin/firecracker
+  jailer_binary: /usr/local/bin/jailer
+  chroot_base: /var/lib/agent-comp-restart/jailer
+  uid_base: 460000
+  cgroup_parent: agent-comp-restart
+  cgroup_memory_max_mib: 7168
+images:
+  - name: base
+    kernel: /var/lib/agent-comp/images/vmlinux
+    rootfs: /var/lib/agent-comp/images/base.ext4
+  - name: desktop
+    kernel: /var/lib/agent-comp/images/vmlinux
+    rootfs: /var/lib/agent-comp/images/desktop.ext4
+    display: {width: 1280, height: 800}
+    sandbox: {memory_mib: 1024}
+    pool_size: 0
+sandbox: {vcpu: 1, memory_mib: 128, disk_mib: 2048, ttl: 2h, idle_timeout: 1h}
+limits:
+  max_sandboxes: 64
+  max_sandboxes_per_key: 64
+  max_committed_memory_mib: 6656
+  requests_per_second: 1000
+  request_burst: 1000
+pool: {size: 0, refill_concurrency: 2}
+network:
+  enabled: true
+  instance: r
+  cidr: 10.203.0.0/16
+auth:
+  api_keys_file: /var/lib/agent-comp-restart/api-keys
+shutdown:
+  mode: destroy
+  timeout: 15m
+  concurrency: 4

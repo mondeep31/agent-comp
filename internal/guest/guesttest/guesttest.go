@@ -450,10 +450,11 @@ type VM struct {
 	// Rootfs is returned by RootfsPath; snapshots link it.
 	Rootfs string
 
-	mu      sync.Mutex
-	paused  bool
-	stopped bool
-	done    chan struct{}
+	mu        sync.Mutex
+	paused    bool
+	stopped   bool
+	snapshots int
+	done      chan struct{}
 	// OnSnapshot receives a clone of the agent on Snapshot and returns a
 	// token, written as the state file, that a restore exchanges for it.
 	OnSnapshot func(agent *Agent) (token string, err error)
@@ -500,6 +501,9 @@ func (v *VM) Snapshot(_ context.Context, files vmm.SnapshotFiles) error {
 	if !paused {
 		return errors.New("guesttest: snapshot of a running vm")
 	}
+	v.mu.Lock()
+	v.snapshots++
+	v.mu.Unlock()
 	if v.OnSnapshot != nil {
 		token, err := v.OnSnapshot(v.Agent.Clone())
 		if err != nil {
@@ -547,6 +551,13 @@ func (v *VM) Stop(context.Context) error {
 	v.stopped = true
 	close(v.done)
 	return nil
+}
+
+// Snapshots counts Snapshot calls.
+func (v *VM) Snapshots() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.snapshots
 }
 
 func (v *VM) Stopped() bool {

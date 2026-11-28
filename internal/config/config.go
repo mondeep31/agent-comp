@@ -49,6 +49,10 @@ type Shutdown struct {
 	Timeout time.Duration `yaml:"timeout"`
 	// Concurrency is how many sandboxes are saved or restored at once.
 	Concurrency int `yaml:"concurrency"`
+	// CheckpointPausedAfter saves a sandbox to disk once it has stayed
+	// paused this long, so a crash or host reboot brings it back paused.
+	// Zero disables it.
+	CheckpointPausedAfter time.Duration `yaml:"checkpoint_paused_after"`
 }
 
 // Activity configures each sandbox's in-memory activity log (commands, file
@@ -231,7 +235,7 @@ func Default() Config {
 		},
 		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
 		Activity: Activity{MaxEvents: 1000},
-		Shutdown: Shutdown{Mode: ShutdownCheckpoint, Timeout: 2 * time.Minute, Concurrency: 2},
+		Shutdown: Shutdown{Mode: ShutdownCheckpoint, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
 	}
 }
 
@@ -367,6 +371,7 @@ func (c *Config) Validate() error {
 		"shutdown.mode must be %q or %q", ShutdownCheckpoint, ShutdownDestroy)
 	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
 	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
+	check(c.Shutdown.CheckpointPausedAfter >= 0, "shutdown.checkpoint_paused_after must be >= 0")
 
 	check(c.Pool.Size >= 0, "pool.size must be >= 0")
 	check(c.Pool.RefillConcurrency >= 1, "pool.refill_concurrency must be >= 1")

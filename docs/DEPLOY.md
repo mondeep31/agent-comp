@@ -294,8 +294,12 @@ same id, owner, state, TTL and metadata, before the warm pool refills.
 - A sandbox that cannot be saved within `shutdown.timeout`, or that does
   not fit on disk (checkpoints need about each sandbox's memory in free
   space; overlays are moved, not copied), is stopped as before.
-- A crash, `kill -9` or a host reboot still loses running sandboxes. User
-  snapshots survive those too.
+- A crash, `kill -9` or a host reboot still loses running sandboxes. Paused
+  sandboxes survive them: once a sandbox has stayed paused for
+  `shutdown.checkpoint_paused_after` (default 1m) it is saved to disk with
+  its VM kept, and the save is dropped when it resumes. Idle sandboxes pause
+  on their own, so most sandboxes nobody is using are covered. User snapshots
+  survive those too.
 - Upgrading Firecracker invalidates checkpoints and snapshots it did not
   write; acd drops them with a warning.
 

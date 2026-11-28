@@ -138,25 +138,19 @@ func (m *Manager) checkpointOne(ctx context.Context, sb *sandbox) bool {
 			return fail(fmt.Errorf("pausing: %w", err))
 		}
 	}
-	dir := filepath.Join(m.opts.CheckpointDir, id)
-	tmp := filepath.Join(m.opts.CheckpointDir, ".tmp-"+id)
-	_ = os.RemoveAll(tmp)
-	saved, err := m.capture(ctx, sb.inst.VM, sb.inst.Key, tmp, true)
-	if err == nil {
-		info := sb.info
-		info.HumanControl, info.LastActivity = false, nil
-		err = writeJSON(filepath.Join(tmp, metaFile), checkpointRecord{
-			savedVM: saved, Info: info, Events: sb.events.Tail(m.opts.Activity.MaxEvents),
-		})
+	switch {
+	case sb.saved != nil:
+		// Paused and already on disk: only the record can have changed.
+		if err := m.writeRecord(filepath.Join(m.opts.CheckpointDir, id), sb, *sb.saved); err != nil {
+			return fail(err)
+		}
+	default:
+		if _, err := m.writeCheckpoint(ctx, sb, true); err != nil {
+			return fail(err)
+		}
 	}
-	if err == nil {
-		_ = os.RemoveAll(dir)
-		err = os.Rename(tmp, dir)
-	}
-	if err != nil {
-		_ = os.RemoveAll(tmp)
-		return fail(err)
-	}
+	// Saved for the next process: stopping the VM must not delete it.
+	sb.saved = nil
 	// The record is safe on disk. The sandbox lives on in the next process,
 	// so it ends here without a stop event; marking it stopped first keeps
 	// watch from reporting the VM's exit as a crash.
@@ -169,6 +163,101 @@ func (m *Manager) checkpointOne(ctx context.Context, sb *sandbox) bool {
 	sb.events.Close()
 	m.log.Info("sandbox checkpointed", "id", id, "state", state)
 	return true
+}
+
+// scheduleSave arranges for a sandbox that just paused to be saved if it is
+// still paused after CheckpointPausedAfter. sb.mu is held.
+func (m *Manager) scheduleSave(ctx context.Context, sb *sandbox) {
+	if m.opts.CheckpointPausedAfter <= 0 || m.opts.CheckpointDir == "" {
+		return
+	}
+	ctx, pause := context.WithoutCancel(ctx), sb.pauses
+	time.AfterFunc(m.opts.CheckpointPausedAfter, func() { m.savePaused(ctx, sb, pause) })
+}
+
+// savePaused saves a paused sandbox, keeping its VM, so a crash or host
+// reboot brings it back paused. It gives up quietly if the sandbox resumed
+// or stopped since pause, or if the disk is short: the shutdown checkpoint
+// still covers a clean stop.
+func (m *Manager) savePaused(ctx context.Context, sb *sandbox, pause uint64) {
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	if sb.info.State != StatePaused || sb.pauses != pause || sb.saved != nil {
+		return
+	}
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return
+	}
+	// The directory is created on first use; statfs needs it to exist.
+	if err := os.MkdirAll(m.opts.CheckpointDir, 0o700); err != nil {
+		m.log.Error("saving paused sandbox", "id", sb.info.ID, "err", err)
+		return
+	}
+	free, err := m.opts.FreeBytes(m.opts.CheckpointDir)
+	if err != nil {
+		m.log.Error("saving paused sandbox: checking free space", "id", sb.info.ID, "err", err)
+		return
+	}
+	if int64(free)-checkpointHeadroom < int64(sb.info.MemoryMiB)<<20 { //nolint:gosec // free space fits int64
+		m.log.Warn("not saving paused sandbox: not enough disk space", "id", sb.info.ID, "free_mib", free>>20)
+		return
+	}
+	saved, err := m.writeCheckpoint(ctx, sb, false)
+	if err != nil {
+		m.log.Warn("saving paused sandbox", "id", sb.info.ID, "err", err)
+		return
+	}
+	sb.saved = &saved
+	m.log.Info("paused sandbox saved", "id", sb.info.ID)
+}
+
+// writeCheckpoint saves a paused sandbox to CheckpointDir/<id>, replacing
+// any earlier save. sb.mu is held. moveOverlay takes the VM's disk, for a VM
+// about to be destroyed.
+func (m *Manager) writeCheckpoint(ctx context.Context, sb *sandbox, moveOverlay bool) (savedVM, error) {
+	if err := os.MkdirAll(m.opts.CheckpointDir, 0o700); err != nil {
+		return savedVM{}, err
+	}
+	id := sb.info.ID
+	dir := filepath.Join(m.opts.CheckpointDir, id)
+	tmp := filepath.Join(m.opts.CheckpointDir, ".tmp-"+id)
+	_ = os.RemoveAll(tmp)
+	saved, err := m.capture(ctx, sb.inst.VM, sb.inst.Key, tmp, moveOverlay)
+	if err == nil {
+		err = m.writeRecord(tmp, sb, saved)
+	}
+	if err == nil {
+		_ = os.RemoveAll(dir)
+		err = os.Rename(tmp, dir)
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+	}
+	return saved, err
+}
+
+// writeRecord writes a checkpoint's meta.json from the sandbox as it is now.
+// sb.mu is held.
+func (m *Manager) writeRecord(dir string, sb *sandbox, saved savedVM) error {
+	info := sb.info
+	info.HumanControl, info.LastActivity = false, nil
+	return writeJSON(filepath.Join(dir, metaFile), checkpointRecord{
+		savedVM: saved, Info: info, Events: sb.events.Tail(m.opts.Activity.MaxEvents),
+	})
+}
+
+// dropCheckpoint deletes a sandbox's saved paused state. sb.mu is held.
+func (m *Manager) dropCheckpoint(sb *sandbox) {
+	if sb.saved == nil {
+		return
+	}
+	sb.saved = nil
+	if err := os.RemoveAll(filepath.Join(m.opts.CheckpointDir, sb.info.ID)); err != nil {
+		m.log.Error("deleting paused sandbox's checkpoint", "id", sb.info.ID, "err", err)
+	}
 }
 
 // stopAll destroys sandboxes that will not be checkpointed.
@@ -291,6 +380,10 @@ func (m *Manager) restoreOne(ctx context.Context, id, dir string) (err error) {
 		m.syncClock(ctx, sb)
 	}
 	sb.lifecycle(info.State, ReasonRestored)
+	if info.State == StatePaused {
+		// The checkpoint is consumed by the restore; save it again.
+		m.scheduleSave(ctx, sb)
+	}
 
 	m.mu.Lock()
 	if m.closed {

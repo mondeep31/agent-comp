@@ -140,6 +140,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		// back what the last run saved.
 		CheckpointDir:         filepath.Join(cfg.DataDir, "checkpoints"),
 		CheckpointConcurrency: cfg.Shutdown.Concurrency,
+		CheckpointPausedAfter: cfg.Shutdown.CheckpointPausedAfter,
 		Logger:                log,
 		Events:                d.metrics.SandboxEvent,
 	})

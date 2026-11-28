@@ -80,6 +80,24 @@ func testConfig(t *testing.T, img config.Image, poolSize int) (config.Config, st
 	return cfg, token
 }
 
+// withNetwork turns sandbox networking on in its own instance and range, so
+// it never touches the service's or the network test's nftables table.
+// Daemon tests run one at a time, so one instance is enough.
+func withNetwork(t *testing.T, cfg config.Config) config.Config {
+	t.Helper()
+	cfg.Network.Enabled = true
+	cfg.Network.Instance = "d"
+	cfg.Network.CIDR = "10.202.0.0/24"
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	// acd leaves its host table in place on exit, like the service does.
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.WithoutCancel(t.Context()), "nft", "delete", "table", "inet", "agentcomp_d").Run()
+	})
+	return cfg
+}
+
 // runDaemon starts acd on cfg. stop shuts it down as SIGTERM would; it runs
 // at cleanup if the test has not called it.
 func runDaemon(t *testing.T, ctx context.Context, cfg config.Config, token string) (c *client.Client, addr string, stop func() error, d *daemon.Daemon) {
@@ -258,6 +276,7 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 1)
+	cfg = withNetwork(t, cfg)
 	c, _, stop, _ := runDaemon(t, ctx, cfg, token)
 
 	live, err := c.Create(ctx, &api.CreateSandboxRequest{Env: map[string]string{"KEEP": "yes"}})
@@ -330,6 +349,19 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	if after := count(live.ID); after <= countBefore {
 		t.Fatalf("counter %d -> %d: background process did not survive", countBefore, after)
 	}
+	// The restored sandbox is in a new network namespace: egress works and
+	// the deny rules hold. Reaching the internet confirms the gateway MAC is
+	// the one the guest remembered.
+	res, err = c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://example.com/"})
+	if err != nil || res.Stdout != "200" {
+		t.Fatalf("egress after restore = %+v, %v", res, err)
+	}
+	for _, target := range []string{"169.254.169.254/80", "192.168.1.1/80", "10.0.0.1/22"} {
+		res, err := c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "timeout 3 bash -c 'exec 3<>/dev/tcp/" + target + "'"})
+		if err != nil || res.ExitCode == 0 {
+			t.Errorf("after restore, reached %s: %+v, %v", target, res, err)
+		}
+	}
 	more, err := c.Events(ctx, live.ID, cursor, 0)
 	if err != nil || more.Truncated || len(more.Events) == 0 || more.Events[0].Seq != cursor+1 ||
 		more.Events[0].Reason != sandbox.ReasonRestored {
@@ -349,6 +381,57 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	// The checkpoints were consumed.
 	if entries, _ := os.ReadDir(filepath.Join(cfg.DataDir, "checkpoints")); len(entries) != 0 {
 		t.Errorf("checkpoints left: %v", entries)
+	}
+}
+
+// TestPausedSandboxIsSavedWhilePaused checks that a sandbox that stays
+// paused is saved to disk with its VM kept, and that resuming it discards
+// the save and leaves it working.
+func TestPausedSandboxIsSavedWhilePaused(t *testing.T) {
+	ci := testenv.CI(t)
+	rootfs := filepath.Join(t.TempDir(), "rootfs.ext4")
+	testenv.Rootfs(t, ci, rootfs, map[string]testenv.File{
+		"/usr/local/bin/agentd": {Data: agentd(t), Mode: 0o755},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 0)
+	cfg.Shutdown.CheckpointPausedAfter = 100 * time.Millisecond
+	c, _, _, _ := runDaemon(t, ctx, cfg, token)
+
+	sb, err := c.Create(ctx, &api.CreateSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WriteFile(ctx, sb.ID, "/work/notes.txt", 0o644, strings.NewReader("paused work")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Pause(ctx, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cfg.DataDir, "checkpoints", sb.ID)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("paused sandbox was not saved")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, f := range []string{"vm.snap", "vm.mem", "overlay.ext4", "rootfs.ext4"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("checkpoint missing %s: %v", f, err)
+		}
+	}
+	// The VM was kept: using the sandbox resumes it in place.
+	var buf bytes.Buffer
+	if err := c.ReadFile(ctx, sb.ID, "/work/notes.txt", &buf); err != nil || buf.String() != "paused work" {
+		t.Fatalf("after save = %q, %v", buf.String(), err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("checkpoint kept after resume: %v", err)
 	}
 }
 

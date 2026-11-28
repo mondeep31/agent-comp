@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Added:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Resuming drops the save. A clean shutdown reuses it instead of saving the sandbox again.
+- **Tests:** the restart integration test runs with networking on and checks egress and the deny rules after restore; network tests remove their nftables tables. `scripts/host/restart-bench.sh` times restarts with many live sandboxes.
+
 ## v0.1.3 (2026-11-29)
 
 - **Added:** `acctl keys` lists API keys by name and a short ID (a digest prefix), and `acctl revoke -id ID` or `-name NAME -all` removes them. A name may now have several keys, so keys rotate without downtime. `acctl keygen -o FILE` writes the new token to a root-only file instead of stdout.
