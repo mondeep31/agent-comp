@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="348" viewBox="0 0 760 348" role="img" aria-labelledby="t d"><title id="t">agent-comp vs Docker latency</title><desc id="d">New environment to first command: agent-comp 75.5 ms, Docker 895 ms; Run a command (`true`) on a running one: agent-comp 4.06 ms, Docker 87.1 ms</desc>
+<style>
+  .surface { fill: #ffffff; }
+  .text { fill: #191919; font: 13px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .muted { fill: #666666; font: 12px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .title { fill: #191919; font: 600 15px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .axis { stroke: #bdbdbd; stroke-width: 1; }
+  .s1 { fill: #257de0; } .s1l { stroke: #257de0; }
+  .s2 { fill: #f47230; } .s2l { stroke: #f47230; }
+  .tick { stroke: #191919; stroke-width: 1.5; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; }
+    .text, .title { fill: #efefef; }
+    .muted { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .axis { stroke: #4a4a4a; }
+    .s1 { fill: #338ced; } .s1l { stroke: #338ced; }
+    .s2 { fill: #e76624; } .s2l { stroke: #e76624; }
+    .tick { stroke: #efefef; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="surface" width="760" height="348" rx="8"/><text class="title" x="20" y="28">agent-comp microVMs vs Docker containers, same host (median, p99 tick)</text><rect class="s1" x="20" y="45" width="12" height="12" rx="3"/><text class="text" x="38" y="55">agent-comp (Firecracker microVM)</text><rect class="s2" x="290.0" y="45" width="12" height="12" rx="3"/><text class="text" x="308.0" y="55">Docker (runc container)</text><text class="text" x="20" y="98">New environment to first command</text><line class="grid" x1="210.0" y1="108" x2="210.0" y2="176"/><text class="muted" x="210.0" y="191" text-anchor="middle">0</text><line class="grid" x1="325.0" y1="108" x2="325.0" y2="176"/><text class="muted" x="325.0" y="191" text-anchor="middle">500</text><line class="grid" x1="440.0" y1="108" x2="440.0" y2="176"/><text class="muted" x="440.0" y="191" text-anchor="middle">1000</text><line class="grid" x1="555.0" y1="108" x2="555.0" y2="176"/><text class="muted" x="555.0" y="191" text-anchor="middle">1500</text><line class="grid" x1="670.0" y1="108" x2="670.0" y2="176"/><text class="muted" x="670.0" y="191" text-anchor="middle">2000</text><text class="muted" x="200" y="128" text-anchor="end">agent-comp</text><rect class="s1" x="210" y="114" width="17.4" height="20" rx="4"/><line class="tick" x1="231.8" y1="116" x2="231.8" y2="132"/><text class="text" x="239.8" y="129">75.5 ms <tspan class="muted">p99 94.8 ms</tspan></text><text class="muted" x="200" y="158" text-anchor="end">Docker</text><rect class="s2" x="210" y="144" width="205.8" height="20" rx="4"/><line class="tick" x1="524.1" y1="146" x2="524.1" y2="162"/><text class="text" x="532.1" y="159">895 ms <tspan class="muted">p99 1366 ms</tspan></text><text class="muted" x="740" y="98" text-anchor="end">12× faster at the median</text><text class="text" x="20" y="218">Run a command (`true`) on a running one</text><line class="grid" x1="210.0" y1="228" x2="210.0" y2="296"/><text class="muted" x="210.0" y="311" text-anchor="middle">0</text><line class="grid" x1="325.0" y1="228" x2="325.0" y2="296"/><text class="muted" x="325.0" y="311" text-anchor="middle">50</text><line class="grid" x1="440.0" y1="228" x2="440.0" y2="296"/><text class="muted" x="440.0" y="311" text-anchor="middle">100</text><line class="grid" x1="555.0" y1="228" x2="555.0" y2="296"/><text class="muted" x="555.0" y="311" text-anchor="middle">150</text><line class="grid" x1="670.0" y1="228" x2="670.0" y2="296"/><text class="muted" x="670.0" y="311" text-anchor="middle">200</text><text class="muted" x="200" y="248" text-anchor="end">agent-comp</text><rect class="s1" x="210" y="234" width="9.3" height="20" rx="4"/><line class="tick" x1="229.1" y1="236" x2="229.1" y2="252"/><text class="text" x="237.1" y="249">4.06 ms <tspan class="muted">p99 8.32 ms</tspan></text><text class="muted" x="200" y="278" text-anchor="end">Docker</text><rect class="s2" x="210" y="264" width="200.4" height="20" rx="4"/><line class="tick" x1="459.3" y1="266" x2="459.3" y2="282"/><text class="text" x="467.3" y="279">87.1 ms <tspan class="muted">p99 108 ms</tspan></text><text class="muted" x="740" y="218" text-anchor="end">21× faster at the median</text><text class="muted" x="20" y="336">milliseconds · host dev-nested-comp-agents-4g · Docker timed through its CLI · raw samples in results.json</text></svg>

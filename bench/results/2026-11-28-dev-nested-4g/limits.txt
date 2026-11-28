@@ -1,0 +1,1 @@
+memory cap: 4096 MiB (cgroup agent-comp-bench), committed guest memory limit: 3584 MiB

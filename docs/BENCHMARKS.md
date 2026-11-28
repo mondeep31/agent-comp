@@ -2,6 +2,83 @@
 
 Every result is tagged with the host it ran on. `dev-nested-*` numbers come from a KVM guest running Firecracker under nested virtualization and are not representative of bare metal.
 
+## Headline: acbench, 2026-11-28
+
+`acbench` (`cmd/acbench`) measures a deployment through its public API, the
+way an agent sees it, keeps every raw sample, and reports nearest-rank
+percentiles. `scripts/host/bench.sh` runs it against a separate acd on the
+same host (its own data, port, network range and uid range) whose VMs are
+held to a **4 GiB memory cgroup**, and times Docker on the same machine as a
+baseline.
+
+**Host `dev-nested-comp-agents-4g`:** 4 vCPU Intel Xeon E5-2673 v4 @ 2.30GHz,
+16 GiB, kernel 6.8. **Nested virtualization:** Firecracker runs inside a KVM
+guest, so bare metal is expected to be faster. Firecracker v1.17.0, commit
+`02f8786` plus the benchmark tooling. Other services were running on the host.
+Guests are 1 vCPU / 256 MiB with networking on; desktops are 1 vCPU / 1 GiB.
+Raw data, the acd config and the full table:
+[`bench/results/2026-11-28-dev-nested-4g/`](../bench/results/2026-11-28-dev-nested-4g/summary.md).
+
+![agent-comp vs Docker on the same host](../bench/results/2026-11-28-dev-nested-4g/vs-docker.svg)
+
+| What an agent waits for | n | p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| New sandbox, API round trip (warm pool) | 500 | 30.3 ms | 36.5 ms | 41.1 ms |
+| New sandbox to its first command finished | 500 | **75.5 ms** | 86.9 ms | 94.8 ms |
+| Run a command (`true`) over HTTP | 1000 | **4.06 ms** | 7.98 ms | 8.32 ms |
+| Run a command over a fresh WebSocket | 250 | 7.91 ms | 8.50 ms | 8.93 ms |
+| Upload / download 4 KiB | 250 | 4.01 / 3.98 ms | 4.24 / 4.19 ms | 4.83 / 4.50 ms |
+| Upload / download 1 MiB | 50 | 7.91 / 13.0 ms | 10.6 / 16.9 ms | 31.1 / 24.2 ms |
+| Fork a running sandbox from a snapshot (memory and disk) | 100 | 91.8 ms | 100 ms | 108 ms |
+| Desktop: screenshot 1280x800, JPEG / PNG | 250 / 50 | 54.5 / 41.7 ms | 90.8 / 46.0 ms | 133 / 50.0 ms |
+| Desktop: type 12 characters | 100 | 13.9 ms | 16.1 ms | 16.4 ms |
+| Desktop: click, then a screenshot (300 ms settle included) | 100 | 360 ms | 380 ms | 410 ms |
+| **Docker:** container to first command (`run -d` + `exec`, CLI) | 100 | 895 ms | 1107 ms | 1366 ms |
+| **Docker:** `docker exec true` on a running container (CLI) | 250 | 87.1 ms | 101 ms | 108 ms |
+
+![Parallel creates](../bench/results/2026-11-28-dev-nested-4g/parallel.svg)
+
+| Created at once | each create, p50 | whole batch to first command, p50 |
+| ---: | ---: | ---: |
+| 1 | 34.6 ms | 76.0 ms |
+| 4 | 50.0 ms | 116 ms |
+| 8 | 126 ms | 375 ms |
+| 12 | 418 ms | 655 ms |
+
+Ten rounds per level, with no errors at any level (120 creates at 12). Past 4
+at once the pool of 4 is exhausted and the rest restore on demand, on 4 vCPUs.
+
+**Memory:** 13 idle sandboxes plus the warm pools used 1.1 GiB of host memory;
+each added sandbox grew the VMs' cgroup by **3.7 MiB**. Snapshot memory is
+file-backed and shared through the page cache, so an idle guest costs only
+what it has written. The count of 13 is the configured guest-memory budget
+(3.5 GiB of 256 MiB guests), not a measured ceiling.
+
+**Read these with care:**
+
+- Docker is timed through its CLI, which adds tens of milliseconds to each
+  call; acbench talks to agent-comp's HTTP API directly. The comparison is
+  "what each tool costs a caller on this host", not runc against Firecracker.
+- Desktop create had one outlier at 6.6 s in 20 (a pooled desktop); the
+  others took 229-374 ms.
+- The first live-view connection to a desktop starts its VNC server (about
+  1.1 s); later ones reach the RFB ServerInit in a median of 108 ms.
+- Snapshots: 5 samples, median 684 ms for a 256 MiB guest (the guest is
+  paused meanwhile).
+
+Reproduce on any Linux host with KVM, after `make build` and `make image`
+(and `make image-desktop` for the desktop suite):
+
+```sh
+sudo TAG=my-host MEM_MIB=4096 N=500 scripts/host/bench.sh bench/results/my-run
+python3 bench/charts.py bench/results/my-run
+```
+
+This run found one bug: with 12 sandboxes created at once, a VM could fail
+because acd connected to Firecracker's API socket between its `bind()` and
+`listen()`. The driver now waits for a successful connection instead of the
+socket file.
+
 ## Host baseline (Step 0)
 
 Script: `scripts/host/smoke-boot.sh`. Guest: Firecracker CI kernel 6.1.141 with the Ubuntu 24.04 CI rootfs, 1 vCPU, 256 MiB, read-only root, a trivial `/bin/sh` init.

@@ -2,6 +2,7 @@
 import html
 import json
 import re
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -24,14 +25,36 @@ PAGES = [
 ]
 LINKS = {str(path.relative_to(REPO)): slug+'.html' for slug, _, _, path in PAGES}
 LINKS.update({path.name: slug+'.html' for slug, _, _, path in PAGES})
+# The page being rendered, so images resolve relative to their Markdown file.
+CURRENT = {'dir': REPO}
+
+def image(m):
+    """Copy a repository image next to the pages and embed it."""
+    alt, src = html.unescape(m[1]), html.unescape(m[2])
+    if src.startswith(('https://', 'http://')):
+        url = src
+    else:
+        path = (CURRENT['dir'] / src).resolve()
+        if REPO not in path.parents or not path.is_file():
+            raise SystemExit(f'image not found in the repository: {src}')
+        name = str(path.relative_to(REPO)).replace('/', '-')
+        (OUT / 'img').mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, OUT / 'img' / name)
+        url = 'img/' + name
+    return '<img src="'+html.escape(url, quote=True)+'" alt="'+html.escape(alt, quote=True)+'" loading="lazy">'
+
 def inline(s):
     s = html.escape(s)
+    s = re.sub(r'!\[([^\]]*)\]\(([^)\s]+)\)', image, s)
     s = re.sub(r'`([^`]+)`', r'<code>\1</code>', s)
     s = re.sub(r'\*\*([^*]+)\*\*', r'<strong>\1</strong>', s)
     def link(m):
         url = html.unescape(m[2])
         url = LINKS.get(url, url)
-        if not (url.startswith(('https://', 'http://', '#')) or url.endswith('.html')):
+        if not (url.startswith(('https://', 'http://', '#')) or url.split('#')[0].endswith('.html')):
+            target = (CURRENT['dir'] / url).resolve()
+            if REPO in target.parents or target == REPO:
+                url = str(target.relative_to(REPO))
             url = 'https://github.com/mondeep31/agent-comp/blob/main/' + url
         return '<a href="'+html.escape(url, quote=True)+'">'+m[1]+'</a>'
     return re.sub(r'\[([^\]]+)\]\(([^)]+)\)', link, s)
@@ -78,6 +101,7 @@ for name in ('style.css','app.js'):
 search=[]
 for index,(slug,title,group,path) in enumerate(PAGES):
     md=path.read_text()
+    CURRENT['dir']=path.parent
     # Publish generic network policy, not the development host's LAN topology.
     md=md.replace('the LAN `10.253.0.0/24`','the host LAN')
     body,heads=render(md)

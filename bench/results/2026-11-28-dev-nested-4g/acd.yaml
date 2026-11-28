@@ -1,0 +1,35 @@
+listen: 127.0.0.1:18100
+metrics_listen: 127.0.0.1:18101
+data_dir: /var/lib/agent-comp-bench/data
+firecracker:
+  binary: /usr/local/bin/firecracker
+  jailer_binary: /usr/local/bin/jailer
+  chroot_base: /var/lib/agent-comp-bench/jailer
+  uid_base: 450000
+  cgroup_parent: agent-comp-bench
+  cgroup_memory_max_mib: 4096
+images:
+  - name: base
+    kernel: /var/lib/agent-comp/images/vmlinux
+    rootfs: /var/lib/agent-comp/images/base.ext4
+  - name: desktop
+    kernel: /var/lib/agent-comp/images/vmlinux
+    rootfs: /var/lib/agent-comp/images/desktop.ext4
+    display: {width: 1280, height: 800}
+    sandbox: {memory_mib: 1024}
+    pool_size: 1
+sandbox: {vcpu: 1, memory_mib: 256, disk_mib: 2048, ttl: 1h, idle_timeout: 15m}
+limits:
+  max_sandboxes: 64
+  max_sandboxes_per_key: 64
+  max_snapshots_per_key: 8
+  max_committed_memory_mib: 3584
+  requests_per_second: 1000
+  request_burst: 1000
+pool: {size: 4, refill_concurrency: 2}
+network:
+  enabled: true
+  instance: b
+  cidr: 10.201.0.0/16
+auth:
+  api_keys_file: /var/lib/agent-comp-bench/api-keys

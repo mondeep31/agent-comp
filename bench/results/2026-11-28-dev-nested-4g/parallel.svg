@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="380" viewBox="0 0 760 380" role="img" aria-labelledby="t d"><title id="t">Parallel sandbox creation</title><desc id="d">1 at once: each 34.6 ms, batch 76.0 ms; 2 at once: each 39.9 ms, batch 89.6 ms; 4 at once: each 50.0 ms, batch 116 ms; 8 at once: each 126 ms, batch 375 ms; 12 at once: each 418 ms, batch 655 ms</desc>
+<style>
+  .surface { fill: #ffffff; }
+  .text { fill: #191919; font: 13px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .muted { fill: #666666; font: 12px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .title { fill: #191919; font: 600 15px system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  .grid { stroke: #e6e6e6; stroke-width: 1; }
+  .axis { stroke: #bdbdbd; stroke-width: 1; }
+  .s1 { fill: #257de0; } .s1l { stroke: #257de0; }
+  .s2 { fill: #f47230; } .s2l { stroke: #f47230; }
+  .tick { stroke: #191919; stroke-width: 1.5; }
+  .ring { stroke: #ffffff; stroke-width: 2; }
+  @media (prefers-color-scheme: dark) {
+    .surface { fill: #191919; }
+    .text, .title { fill: #efefef; }
+    .muted { fill: #9c9c9c; }
+    .grid { stroke: #303030; }
+    .axis { stroke: #4a4a4a; }
+    .s1 { fill: #338ced; } .s1l { stroke: #338ced; }
+    .s2 { fill: #e76624; } .s2l { stroke: #e76624; }
+    .tick { stroke: #efefef; }
+    .ring { stroke: #191919; }
+  }
+</style>
+<rect class="surface" width="760" height="380" rx="8"/><text class="title" x="20" y="28">Creating sandboxes in parallel (median of rounds)</text><rect class="s1" x="20" y="45" width="12" height="12" rx="3"/><text class="text" x="38" y="55">each create (API round trip)</text><rect class="s2" x="260.0" y="45" width="12" height="12" rx="3"/><text class="text" x="278.0" y="55">whole batch until every sandbox ran a command</text><line class="grid" x1="70" y1="300.0" x2="610" y2="300.0"/><text class="muted" x="62" y="304.0" text-anchor="end">0</text><line class="grid" x1="70" y1="245.0" x2="610" y2="245.0"/><text class="muted" x="62" y="249.0" text-anchor="end">250</text><line class="grid" x1="70" y1="190.0" x2="610" y2="190.0"/><text class="muted" x="62" y="194.0" text-anchor="end">500</text><line class="grid" x1="70" y1="135.0" x2="610" y2="135.0"/><text class="muted" x="62" y="139.0" text-anchor="end">750</text><line class="grid" x1="70" y1="80.0" x2="610" y2="80.0"/><text class="muted" x="62" y="84.0" text-anchor="end">1000</text><text class="muted" x="70.0" y="318" text-anchor="middle">1</text><text class="muted" x="119.1" y="318" text-anchor="middle">2</text><text class="muted" x="217.3" y="318" text-anchor="middle">4</text><text class="muted" x="413.6" y="318" text-anchor="middle">8</text><text class="muted" x="610.0" y="318" text-anchor="middle">12</text><line class="axis" x1="70" y1="300" x2="610" y2="300"/><text class="muted" x="340" y="338" text-anchor="middle">sandboxes created at once</text><polyline class="s1l" fill="none" stroke-width="2" stroke-linejoin="round" points="70.0,292.4 119.1,291.2 217.3,289.0 413.6,272.4 610.0,207.9"/><circle class="s1 ring" cx="70.0" cy="292.4" r="4.5"/><circle class="s1 ring" cx="119.1" cy="291.2" r="4.5"/><circle class="s1 ring" cx="217.3" cy="289.0" r="4.5"/><circle class="s1 ring" cx="413.6" cy="272.4" r="4.5"/><circle class="s1 ring" cx="610.0" cy="207.9" r="4.5"/><text class="text" x="622.0" y="211.9">each create: 418 ms</text><polyline class="s2l" fill="none" stroke-width="2" stroke-linejoin="round" points="70.0,283.3 119.1,280.3 217.3,274.4 413.6,217.5 610.0,155.9"/><circle class="s2 ring" cx="70.0" cy="283.3" r="4.5"/><circle class="s2 ring" cx="119.1" cy="280.3" r="4.5"/><circle class="s2 ring" cx="217.3" cy="274.4" r="4.5"/><circle class="s2 ring" cx="413.6" cy="217.5" r="4.5"/><circle class="s2 ring" cx="610.0" cy="155.9" r="4.5"/><text class="text" x="622.0" y="159.9">whole batch: 655 ms</text><text class="muted" x="78.0" y="273.3">76.0 ms</text><text class="muted" x="20" y="370">milliseconds · host dev-nested-comp-agents-4g · VMs capped at the run's memory limit · raw samples in results.json</text></svg>

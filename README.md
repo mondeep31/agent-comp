@@ -8,6 +8,24 @@ Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM:
 
 Agents connect over MCP or the HTTP/WebSocket API; a deployment of this repository serves the development instance at `https://agents.tryfleet.app`.
 
+## Numbers
+
+Measured with [`acbench`](cmd/acbench) through the public API: 4 vCPU and a
+4 GiB memory cap, on a dev host that runs Firecracker under **nested**
+virtualization. Bare metal should be faster.
+
+| | p50 | p99 | Docker, same host |
+| --- | ---: | ---: | ---: |
+| New sandbox to its first command | **75.5 ms** | 94.8 ms | 895 ms |
+| Run a command in a running sandbox | **4.06 ms** | 8.32 ms | 87.1 ms |
+| Fork a running sandbox (memory and disk) | 91.8 ms | 108 ms | n/a |
+| Host memory per extra idle sandbox | 3.7 MiB | | |
+
+![agent-comp vs Docker](bench/results/2026-11-28-dev-nested-4g/vs-docker.svg)
+
+Method, caveats, parallel scaling and raw samples: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Reproduce on any KVM host: `sudo TAG=my-host scripts/host/bench.sh bench/results/my-run`.
+
 Documentation: [agent-comp docs](https://mondeep31.github.io/agent-comp/).
 
 Plan: [`docs/PLAN.md`](docs/PLAN.md). Measured numbers: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). Agents working on this repo: read [`AGENTS.md`](AGENTS.md).
