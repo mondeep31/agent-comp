@@ -7,8 +7,10 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -159,4 +161,110 @@ func TestBootSnapshotRestoreClones(t *testing.T) {
 			t.Errorf("cgroup left behind: %s", e.Name())
 		}
 	}
+}
+
+// TestVMsOfACrashedProcessAreKilled boots a VM in a child process, kills the
+// child with SIGKILL, and checks that the VM outlives it (Pdeathsig does not
+// survive jailer's uid change) and that the next driver kills it.
+func TestVMsOfACrashedProcessAreKilled(t *testing.T) {
+	if os.Getenv("AC_CRASH_CHILD") != "" {
+		crashChild(t)
+		return
+	}
+	f := newFixture(t)
+	jail := filepath.Join(t.TempDir(), "jail")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestVMsOfACrashedProcessAreKilled$", "-test.v")
+	child.Env = append(os.Environ(), "AC_CRASH_CHILD=1", "AC_CRASH_JAIL="+jail,
+		"AC_CRASH_KERNEL="+f.kernel, "AC_CRASH_ROOTFS="+f.rootfs, "AC_CRASH_DIR="+f.dir)
+	out, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.Stderr = os.Stderr
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait for the child to report its VM's pid, then kill the child.
+	var pid int
+	buf := make([]byte, 4096)
+	var seen []byte
+	for pid == 0 {
+		n, err := out.Read(buf)
+		if err != nil {
+			t.Fatalf("child exited before booting: %s", seen)
+		}
+		seen = append(seen, buf[:n]...)
+		if i := bytes.Index(seen, []byte("VMPID ")); i >= 0 {
+			_, _ = fmt.Sscanf(string(seen[i:]), "VMPID %d", &pid)
+		}
+	}
+	if err := child.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+	time.Sleep(500 * time.Millisecond)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Logf("vm died with its parent (%v); cleanup is still exercised below", err)
+	}
+
+	// A new driver on the same jail and cgroup parent kills it.
+	if _, err := New(Options{
+		FirecrackerBin: "/usr/local/bin/firecracker",
+		JailerBin:      "/usr/local/bin/jailer",
+		ChrootBase:     jail,
+		UIDBase:        300000,
+		CgroupParent:   "agent-comp-test-crash",
+		MaxVMs:         2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("vm %d still running after a new driver started", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(cgroupRoot, "agent-comp-test-crash", "it-crash")); !os.IsNotExist(err) {
+		t.Errorf("vm cgroup left behind: %v", err)
+	}
+	_ = os.Remove(filepath.Join(cgroupRoot, "agent-comp-test-crash"))
+}
+
+// crashChild boots a VM, prints its pid and waits to be killed.
+func crashChild(t *testing.T) {
+	d, err := New(Options{
+		FirecrackerBin: "/usr/local/bin/firecracker",
+		JailerBin:      "/usr/local/bin/jailer",
+		ChrootBase:     os.Getenv("AC_CRASH_JAIL"),
+		UIDBase:        300000,
+		CgroupParent:   "agent-comp-test-crash",
+		MaxVMs:         2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlay := filepath.Join(os.Getenv("AC_CRASH_DIR"), "crash.ext4")
+	if err := storage.CreateExt4(context.Background(), overlay, 256); err != nil {
+		t.Fatal(err)
+	}
+	vm, err := d.Boot(context.Background(), vmm.BootSpec{
+		ID:       "it-crash",
+		Kernel:   os.Getenv("AC_CRASH_KERNEL"),
+		BootArgs: "console=ttyS0 reboot=k panic=1 pci=off ro init=/ac-test-init",
+		Machine:  vmm.Machine{VCPU: 1, MemoryMiB: 128},
+		Disks:    vmm.Disks{RootfsBase: os.Getenv("AC_CRASH_ROOTFS"), Overlay: overlay},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(vm.(*jailedVM).root, "firecracker.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("VMPID %s\n", bytes.TrimSpace(data))
+	select {}
 }

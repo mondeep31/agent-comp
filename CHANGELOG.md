@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.1.5 (2026-11-29)
+
+- **Fixed:** VMs left running after acd crashed or was killed with `kill -9`. Firecracker's parent-death signal is cleared when jailer drops to the VM's uid, so the VMMs outlived acd, holding memory until the host rebooted. On start, acd now kills every VM in its cgroup tree with `cgroup.kill`, and stopping a VM also kills anything left in its cgroup. Found while checking v0.1.4's crash recovery on the live server.
+
 ## v0.1.4 (2026-11-29)
 
 - **Added:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Resuming drops the save. A clean shutdown reuses it instead of saving the sandbox again.

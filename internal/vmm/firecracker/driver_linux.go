@@ -103,9 +103,26 @@ func New(opts Options) (*Driver, error) {
 	return d, nil
 }
 
-// cleanupStale removes jails and cgroups left by a previous process. Their
-// VMMs died with it (Pdeathsig), so nothing in them is live.
+// cleanupStale kills the VMs a previous process left and removes their jails
+// and cgroups. They do not die with that process: Pdeathsig is cleared when
+// jailer drops to the VM's uid, so after a crash the VMMs keep running,
+// holding memory, until something kills them. Every VM lives in its own
+// cgroup under CgroupParent, so cgroup.kill reaches all of them, including
+// ones whose jail is already gone.
 func (d *Driver) cleanupStale() {
+	parent := filepath.Join(cgroupRoot, d.opts.CgroupParent)
+	cgroups, _ := os.ReadDir(parent)
+	for _, e := range cgroups {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(parent, e.Name())
+		if err := killCgroup(dir); err != nil {
+			d.log.Error("killing stale vm", "id", e.Name(), "err", err)
+			continue
+		}
+		d.log.Warn("killed vm left by a previous process", "id", e.Name())
+	}
 	jails := filepath.Join(d.opts.ChrootBase, filepath.Base(d.opts.FirecrackerBin))
 	entries, _ := os.ReadDir(jails)
 	for _, e := range entries {
@@ -113,12 +130,22 @@ func (d *Driver) cleanupStale() {
 			d.log.Info("removed stale jail", "id", e.Name())
 		}
 	}
-	cgroups, _ := os.ReadDir(filepath.Join(cgroupRoot, d.opts.CgroupParent))
-	for _, e := range cgroups {
-		if e.IsDir() {
-			_ = os.Remove(filepath.Join(cgroupRoot, d.opts.CgroupParent, e.Name()))
-		}
+}
+
+// killCgroup kills every process in a cgroup v2 directory and removes it.
+func killCgroup(dir string) error {
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cgroup.kill: %w", err)
 	}
+	// The kernel delivers SIGKILL at once; the processes take a moment to go.
+	var err error
+	for range 200 {
+		if err = os.Remove(dir); err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fmt.Errorf("removing %s: %w", dir, err)
 }
 
 func ensureCgroupParent(parent string, memoryMaxMiB, cpuWeight int) error {
@@ -514,16 +541,9 @@ func (m *jailedVM) cleanup() error {
 	if err := os.RemoveAll(m.jailDir); err != nil {
 		errs = append(errs, err)
 	}
-	// The cgroup can stay busy for a moment after the last task exits.
-	for i := 0; i < 50; i++ {
-		err := os.Remove(m.cgroup)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
-			break
-		}
-		if i == 49 {
-			errs = append(errs, fmt.Errorf("removing cgroup %s: %w", m.cgroup, err))
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Anything still in the VM's cgroup (nothing, normally) dies with it.
+	if err := killCgroup(m.cgroup); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

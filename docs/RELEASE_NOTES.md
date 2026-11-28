@@ -1,5 +1,9 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
+**What's new in v0.1.5**
+
+- **Fixed:** VMs outlived an acd crash or `kill -9` and kept holding memory. acd now kills them when it starts, using the VMs' cgroups, and paused sandboxes saved to disk are restored as before.
+
 **What's new in v0.1.4**
 
 - **Paused sandboxes survive a crash:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Idle sandboxes pause on their own, so most sandboxes nobody is using are covered. Resuming drops the save.
