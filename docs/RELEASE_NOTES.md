@@ -1,10 +1,11 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's new in v0.1.1**
+**What's new in v0.1.2**
 
-- **Fixed:** `GET /v1/snapshots` returns `[]` instead of `null` when a key has no snapshots.
-- **Added:** `scripts/test/client-e2e.sh`, an end-to-end test of one `acctl` binary against a live server, and a native Linux arm64 CI job.
-- **Docs:** how to turn off Cloudflare's Browser Integrity Check, which rejects Python's `urllib`.
+- **Restarts keep sandboxes:** on shutdown acd checkpoints every running or paused sandbox to disk and restores it on the next start with the same ID, state, files, memory, background processes and activity log (`shutdown.mode: checkpoint`, the default). Requests and connections in flight drop; a crash or host reboot still loses running sandboxes.
+- **Snapshots persist:** user snapshots are kept on disk across restarts.
+- **Fixed:** a fork of a sandbox that had used the network lost egress for about 30 seconds.
+- **Upgrading from v0.1.1 or earlier** stops the sandboxes running at the time, once: the older binary cannot checkpoint. Reinstall `deploy/acd.service` for its longer stop timeout (`deploy/install.sh` does).
 
 **What's in the release**
 
