@@ -24,6 +24,16 @@ make audit
 - KVM tests use the integration build tag.
 - Run `make lint test` before every commit. Use Conventional Commits and push completed stages to main.
 
+## Testing a client end to end
+
+`scripts/test/client-e2e.sh` runs one `acctl` binary against a live server: create, shell, exec, files, the activity log, snapshot and fork, a desktop (click, type, screenshot), MCP over stdio, and `acctl ui`. It works on macOS and Linux, and deletes what it creates.
+
+```sh
+AC_URL=https://agents.example.com AC_API_KEY_FILE=~/.agent-comp-key scripts/test/client-e2e.sh ./acctl
+```
+
+The v0.1.0 release binaries passed it on macOS arm64, macOS x86_64 (Rosetta) and Linux x86_64. CI's `client-arm64` job runs the client-side test suites natively on Linux arm64 and checks that the released arm64 `acctl` runs.
+
 ## CI and releases
 
 GitHub Actions runs on GitHub's standard hosted runners, which are free for public repositories: `ci.yml` (Go and Rust lint, tests and builds, protobuf checks, and dependency audits, on every push, pull request and weekly), `docs.yml` (publishes this site on documentation changes) and `release.yml` (binaries and checksums on `v*` tags). KVM integration tests are not part of CI: run `make remote-integration` on the host.

@@ -80,3 +80,33 @@ jobs:
         with:
           tool: cargo-deny,cargo-audit
       - run: make audit
+
+  client-arm64:
+    # Native ARM: the client-side code paths and the released acctl binary.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./internal/api/... ./internal/client/... ./internal/mcpserver/... ./internal/ui/... ./internal/rfb/...
+      - name: released acctl runs on linux/arm64
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "acctl-$tag-linux-arm64.tar.gz" --pattern SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS
+          tar -xzf "acctl-$tag-linux-arm64.tar.gz"
+          bin="./acctl-$tag-linux-arm64/acctl"
+          file "$bin" | grep -q aarch64
+          [ "$("$bin" version)" = "$tag" ]
+          AC_API_KEY=unused "$bin" ui -addr 127.0.0.1:18090 -no-open 2>ui.log &
+          for _ in $(seq 1 50); do link=$(grep -o 'http://127.0.0.1:18090/?t=[0-9a-f]*' ui.log || true); [ -n "$link" ] && break; sleep 0.1; done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "$link")" = 303 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18090/api/sandboxes)" = 403 ]
+          echo "acctl $tag runs on $(uname -m)"

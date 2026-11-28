@@ -141,6 +141,13 @@ The unit sends everything the tunnel receives to `http://127.0.0.1:8080`
 the token as a systemd credential, so it is never in the unit file, the
 process arguments or the environment.
 
+Cloudflare's **Browser Integrity Check** (Security settings, on by default)
+blocks some API clients by their User-Agent: Python's built-in `urllib`
+gets `403 error code: 1010`, while `requests`, `httpx`, Go, Node and curl
+pass. API clients are not browsers, so turn the check off for the API
+hostname: **Rules → Configuration Rules**, match the hostname (for example
+`agents.example.com`) and set **Browser Integrity Check: Off**.
+
 Under **Network** in the zone settings, keep WebSockets enabled (the default).
 Cloudflare closes connections that are idle for 100 s; acd pings WebSocket
 exec sessions every 20 s, and MCP sends keepalives and progress notifications,
