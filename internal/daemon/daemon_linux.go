@@ -149,6 +149,8 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	}
 	// Before the pool fills, so restored sandboxes get memory first.
 	d.manager.RestoreCheckpoints(ctx)
+	// Keys revoked while acd was down.
+	d.removeRevokedOwners(ctx)
 	vms.Start(ctx)
 	d.metrics.Watch(d.manager.Stats, vms.Stats)
 	go d.manager.Run(ctx, reapInterval)

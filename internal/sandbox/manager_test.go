@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -734,5 +735,68 @@ func TestUnusableSnapshotsAreDropped(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != ids[0] {
 		t.Fatalf("snapshot dir holds %v, want only %s", entries, ids[0])
+	}
+}
+
+func TestRevokeOwnerRemovesOnlyThatOwner(t *testing.T) {
+	f := newFixture(t, nil)
+	alice, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alicePaused, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "alice", alicePaused.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Snapshot(t.Context(), "alice", alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	bob, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Snapshot(t.Context(), "bob", bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.m.Owners(); !slices.Equal(got, []string{"alice", "bob"}) {
+		t.Fatalf("Owners = %v", got)
+	}
+
+	sbs, snaps := f.m.RevokeOwner(t.Context(), "alice")
+	if sbs != 2 || snaps != 1 {
+		t.Fatalf("RevokeOwner = %d sandboxes, %d snapshots", sbs, snaps)
+	}
+	for _, id := range []string{alice.ID, alicePaused.ID} {
+		got, err := f.m.Get("alice", id)
+		if err != nil || got.State != sandbox.StateStopped || got.StopReason != sandbox.ReasonKeyRevoked {
+			t.Errorf("%s = %+v, %v", id, got, err)
+		}
+		if !vmByID(t, f.src, id).Stopped() {
+			t.Errorf("%s vm still running", id)
+		}
+	}
+	if n := len(f.m.ListSnapshots("alice")); n != 0 {
+		t.Errorf("alice keeps %d snapshots", n)
+	}
+	if got, _ := f.m.Get("bob", bob.ID); got.State != sandbox.StateRunning {
+		t.Errorf("bob's sandbox = %s", got.State)
+	}
+	if n := len(f.m.ListSnapshots("bob")); n != 1 {
+		t.Errorf("bob has %d snapshots", n)
+	}
+	if got := f.m.Owners(); !slices.Equal(got, []string{"bob"}) {
+		t.Fatalf("Owners after revoke = %v", got)
+	}
+	// Idempotent.
+	if sbs, snaps := f.m.RevokeOwner(t.Context(), "alice"); sbs != 0 || snaps != 0 {
+		t.Fatalf("second RevokeOwner = %d, %d", sbs, snaps)
+	}
+	// The snapshot is gone from disk too, so it does not come back.
+	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
+	if n := len(f.m.ListSnapshots("alice")); n != 0 {
+		t.Errorf("revoked snapshot came back after restart: %d", n)
 	}
 }

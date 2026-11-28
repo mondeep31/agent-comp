@@ -1,8 +1,11 @@
 // Package auth checks bearer API keys against a file of SHA-256 digests.
 //
-// The keys file holds one "name:sha256hex" entry per line; blank lines and
-// lines starting with # are ignored. Only digests are stored, so the file is
-// not a secret on its own, but it should still be root-only.
+// The keys file holds one "name:sha256hex" entry per line, optionally followed
+// by " # comment"; blank lines and lines starting with # are ignored. A name
+// may have several keys, which is how a key is rotated without downtime: add
+// a new key for the name, move the agent to it, then revoke the old one. Only
+// digests are stored, so the file is not a secret on its own, but it should
+// still be root-only.
 package auth
 
 import (
@@ -17,14 +20,32 @@ import (
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/mondeep31/agent-comp/internal/storage"
 )
 
 // TokenPrefix marks agent-comp API keys so they are easy to spot in leaks.
 const TokenPrefix = "ac_"
 
+// IDLen is the length of a key ID: a prefix of the hex digest, safe to show
+// and log, that names one key in listings and revocations.
+const IDLen = 8
+
 type entry struct {
-	name   string
-	digest [sha256.Size]byte
+	name    string
+	digest  [sha256.Size]byte
+	comment string
+}
+
+// KeyInfo describes one key without revealing it.
+type KeyInfo struct {
+	Name    string `json:"name"`
+	ID      string `json:"id"`
+	Comment string `json:"comment,omitempty"`
+}
+
+func (e entry) info() KeyInfo {
+	return KeyInfo{Name: e.name, ID: hex.EncodeToString(e.digest[:])[:IDLen], Comment: e.comment}
 }
 
 // Keys is a reloadable set of API key digests.
@@ -66,29 +87,42 @@ func (k *Keys) Reload() error {
 
 func parse(sc *bufio.Scanner) ([]entry, error) {
 	var out []entry
-	names := map[string]bool{}
+	digests := map[[sha256.Size]byte]bool{}
 	for line := 1; sc.Scan(); line++ {
-		text := strings.TrimSpace(sc.Text())
-		if text == "" || strings.HasPrefix(text, "#") {
+		e, ok, err := parseLine(sc.Text())
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", line, err)
+		}
+		if !ok {
 			continue
 		}
-		name, hexDigest, ok := strings.Cut(text, ":")
-		if !ok || name == "" {
-			return nil, fmt.Errorf("line %d: want name:sha256hex", line)
+		if digests[e.digest] {
+			return nil, fmt.Errorf("line %d: the same key appears twice", line)
 		}
-		raw, err := hex.DecodeString(hexDigest)
-		if err != nil || len(raw) != sha256.Size {
-			return nil, fmt.Errorf("line %d: digest must be 64 hex characters", line)
-		}
-		if names[name] {
-			return nil, fmt.Errorf("line %d: duplicate name %q", line, name)
-		}
-		names[name] = true
-		e := entry{name: name}
-		copy(e.digest[:], raw)
+		digests[e.digest] = true
 		out = append(out, e)
 	}
 	return out, sc.Err()
+}
+
+// parseLine parses one line; ok is false for blank and comment lines.
+func parseLine(text string) (e entry, ok bool, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" || strings.HasPrefix(text, "#") {
+		return entry{}, false, nil
+	}
+	text, comment, _ := strings.Cut(text, "#")
+	name, hexDigest, found := strings.Cut(strings.TrimSpace(text), ":")
+	if !found || name == "" {
+		return entry{}, false, errors.New("want name:sha256hex")
+	}
+	raw, err := hex.DecodeString(hexDigest)
+	if err != nil || len(raw) != sha256.Size {
+		return entry{}, false, errors.New("digest must be 64 hex characters")
+	}
+	e = entry{name: name, comment: strings.TrimSpace(comment)}
+	copy(e.digest[:], raw)
+	return e, true, nil
 }
 
 // Authenticate returns the key's name. It compares against every entry in
@@ -107,6 +141,29 @@ func (k *Keys) Authenticate(token string) (string, bool) {
 		}
 	}
 	return match, match != ""
+}
+
+// Entries lists the loaded keys in file order.
+func (k *Keys) Entries() []KeyInfo {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	out := make([]KeyInfo, 0, len(k.entries))
+	for _, e := range k.entries {
+		out = append(out, e.info())
+	}
+	return out
+}
+
+// Has reports whether any loaded key belongs to name.
+func (k *Keys) Has(name string) bool {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	for _, e := range k.entries {
+		if e.name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Len reports how many keys are loaded.
@@ -128,4 +185,83 @@ func Generate(name string) (token, line string, err error) {
 	token = TokenPrefix + base64.RawURLEncoding.EncodeToString(b)
 	sum := sha256.Sum256([]byte(token))
 	return token, name + ":" + hex.EncodeToString(sum[:]), nil
+}
+
+// ReadFile lists the keys in a keys file without loading them for use.
+func ReadFile(path string) ([]KeyInfo, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	entries, err := parse(bufio.NewScanner(strings.NewReader(string(data))))
+	if err != nil {
+		return nil, fmt.Errorf("auth: %s: %w", path, err)
+	}
+	out := make([]KeyInfo, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.info())
+	}
+	return out, nil
+}
+
+// AppendKey adds a keys-file line from Generate, with an optional comment,
+// to path, creating the file 0600 if needed. The file is replaced atomically
+// and must stay valid: a line for a key already present is rejected.
+func AppendKey(path, line, comment string) error {
+	if strings.ContainsAny(comment, "\n") {
+		return errors.New("auth: comment must be one line")
+	}
+	if _, ok, err := parseLine(line); err != nil {
+		return fmt.Errorf("auth: invalid key line: %w", err)
+	} else if !ok {
+		return errors.New("auth: invalid key line: blank or comment")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("auth: %w", err)
+	}
+	text := string(data)
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	text += line
+	if comment != "" {
+		text += " # " + comment
+	}
+	text += "\n"
+	if _, err := parse(bufio.NewScanner(strings.NewReader(text))); err != nil {
+		return fmt.Errorf("auth: %s: %w", path, err)
+	}
+	return storage.WriteFileAtomic(path, []byte(text), 0o600)
+}
+
+// RemoveKeys deletes the keys in path that match, keeping every other line
+// (comments included) as it was, and returns what it removed. The file is
+// replaced atomically.
+func RemoveKeys(path string, match func(KeyInfo) bool) ([]KeyInfo, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	if _, err := parse(bufio.NewScanner(strings.NewReader(string(data)))); err != nil {
+		return nil, fmt.Errorf("auth: %s: %w", path, err)
+	}
+	var (
+		kept    []string
+		removed []KeyInfo
+	)
+	for _, l := range strings.SplitAfter(string(data), "\n") {
+		if e, ok, _ := parseLine(l); ok && match(e.info()) {
+			removed = append(removed, e.info())
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if err := storage.WriteFileAtomic(path, []byte(strings.Join(kept, "")), 0o600); err != nil {
+		return nil, fmt.Errorf("auth: %w", err)
+	}
+	return removed, nil
 }

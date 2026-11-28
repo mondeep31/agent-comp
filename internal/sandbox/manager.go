@@ -831,6 +831,70 @@ func (m *Manager) Stats() map[State]int {
 	return out
 }
 
+// ReasonKeyRevoked is the stop reason for sandboxes whose owner lost its keys.
+const ReasonKeyRevoked = "api key revoked"
+
+// Owners lists every owner with a live sandbox or a snapshot.
+func (m *Manager) Owners() []string {
+	seen := map[string]bool{}
+	m.mu.Lock()
+	all := slices.Collect(maps.Values(m.sandboxes))
+	m.mu.Unlock()
+	for _, sb := range all {
+		sb.mu.Lock()
+		if sb.info.State != StateStopped && sb.info.State != StateDeleted {
+			seen[sb.info.Owner] = true
+		}
+		sb.mu.Unlock()
+	}
+	m.smu.Lock()
+	for _, s := range m.snapshots {
+		seen[s.info.Owner] = true
+	}
+	m.smu.Unlock()
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// RevokeOwner stops every sandbox and deletes every snapshot of owner, whose
+// API keys were all revoked: nobody can reach them any more, so they would
+// only hold resources until their TTL. It returns how many of each it removed.
+func (m *Manager) RevokeOwner(ctx context.Context, owner string) (sandboxes, snapshots int) {
+	m.mu.Lock()
+	var mine []*sandbox
+	for _, sb := range m.sandboxes {
+		if sb.info.Owner == owner {
+			mine = append(mine, sb)
+		}
+	}
+	m.mu.Unlock()
+	for _, sb := range mine {
+		sb.mu.Lock()
+		if sb.info.State == StateRunning || sb.info.State == StatePaused || sb.info.State == StateCreating {
+			m.stopLocked(ctx, sb, ReasonKeyRevoked)
+			sandboxes++
+		}
+		sb.mu.Unlock()
+	}
+	m.smu.Lock()
+	var dirs []string
+	for id, s := range m.snapshots {
+		if s.info.Owner == owner {
+			delete(m.snapshots, id)
+			dirs = append(dirs, s.dir)
+		}
+	}
+	m.smu.Unlock()
+	for _, dir := range dirs {
+		if err := os.RemoveAll(dir); err != nil {
+			m.log.Error("deleting revoked owner's snapshot", "dir", dir, "err", err)
+		}
+	}
+	if sandboxes > 0 || len(dirs) > 0 {
+		m.log.Warn("removed a revoked owner's resources", "owner", owner, "sandboxes", sandboxes, "snapshots", len(dirs))
+	}
+	return sandboxes, len(dirs)
+}
+
 // Close destroys every sandbox. User snapshots stay on disk.
 func (m *Manager) Close(ctx context.Context) {
 	m.mu.Lock()

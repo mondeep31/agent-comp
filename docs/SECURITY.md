@@ -80,6 +80,9 @@ automated test, ⏳ open.
 | acd listens on loopback only; a non-loopback `listen` logs a warning | 🔶 | `cmd/acd` |
 | Public ingress only through Cloudflare Tunnel (outbound-only connection) | ✅ | `deploy/agent-comp-tunnel.service`, `scripts/host/smoke-api.sh` through the tunnel |
 | Bearer API keys: 256-bit random, stored as SHA-256 digests, compared in constant time, reload on SIGHUP | ✅ | `internal/auth` |
+| One key name per agent or person; several keys per name for gapless rotation; `acctl keys` shows only digest prefixes | ✅ | `TestAppendAndRemoveKeys`, `TestKeyRotationAndRevocation` |
+| Revoking a name's last key stops its sandboxes and deletes its snapshots at the next reload (and at startup) | ✅ | `TestRevokeOwnerRemovesOnlyThatOwner`, `TestKeyRotationAndRevocation` |
+| `acctl keygen -o` writes new tokens to a fresh root-only file, never to a terminal or argv | ✅ | `cmd/acctl/keys.go` |
 | Every resource is owned by a key; other keys get 404 (REST, WebSocket and MCP) | ✅ | `TestOwnershipIsolation`, `TestToolsOverHTTP` |
 | MCP tools take the owner from a header the auth middleware always overwrites | ✅ | `TestToolsOverHTTP` (spoofed header) |
 | Per-key rate limit and quotas (sandboxes, snapshots, vCPU, memory, disk, TTL, exec timeout) | ✅ | `TestRateLimit`, `TestQuotas` |

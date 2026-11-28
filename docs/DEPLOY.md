@@ -91,14 +91,63 @@ creates are warm by the time the first agent connects.
 
 ## 3. API keys
 
+Give each agent and each person its own key. A key's **name** is the owner
+of every sandbox and snapshot it creates, and sets its quotas and rate limit;
+other names get `404` for them. Names are permanent, so pick stable ones
+(`claude-code`, `cursor`, `ci-smoke`, `alice`).
+
+All key commands run on the server host as root, against
+`/etc/agent-comp/api-keys` by default (`-file` changes it). The file holds
+only SHA-256 digests. A reload applies changes without touching running
+sandboxes:
+
 ```sh
-sudo acctl keygen -append /etc/agent-comp/api-keys alice
-sudo systemctl reload acd      # SIGHUP: reload keys without dropping VMs
+sudo systemctl reload acd      # SIGHUP
 ```
 
-`keygen` prints the key once and appends only its SHA-256 digest. The key's
-name is the owner of everything it creates. To revoke a key, delete its line
-and reload.
+**Issue** a key. The token is shown only here: either on stdout, or in a new
+root-only file with `-o`, so it never appears in a terminal or shell history.
+Hand it to the agent over a secure channel and delete the file once it is
+installed:
+
+```sh
+sudo install -d -m 0700 /etc/agent-comp/keys
+sudo acctl keygen -append /etc/agent-comp/api-keys -o /etc/agent-comp/keys/claude-code.token claude-code
+sudo systemctl reload acd
+```
+
+**List** keys. Each has a short ID (a prefix of its digest, safe to share);
+the tokens themselves cannot be recovered:
+
+```sh
+sudo acctl keys
+# NAME         ID        COMMENT
+# claude-code  3f9c2a71  created 2026-11-29
+```
+
+**Rotate** without downtime. A name can have several keys at once:
+
+```sh
+sudo acctl keygen -append /etc/agent-comp/api-keys -o /etc/agent-comp/keys/claude-code.new claude-code
+sudo systemctl reload acd
+# move the agent to the new key, then remove the old one by its ID:
+sudo acctl revoke -id 3f9c2a71
+sudo systemctl reload acd
+```
+
+**Revoke** a name entirely, for example when an agent is retired or its key
+leaked. Once acd reloads, the key gets `401`, and the name's sandboxes stop
+(`stop_reason: "api key revoked"`) and its snapshots are deleted; nobody can
+reach them any more. Rotation does not do this, because the name keeps a key.
+
+```sh
+sudo acctl revoke -name claude-code -all
+sudo systemctl reload acd
+```
+
+If a key leaks, revoke it first and issue a new one afterwards: with only the
+leaked key revoked by `-id`, the name keeps its sandboxes and the leaked key
+stops working at the reload.
 
 ## 4. Cloudflare Tunnel
 
@@ -146,7 +195,13 @@ blocks some API clients by their User-Agent: Python's built-in `urllib`
 gets `403 error code: 1010`, while `requests`, `httpx`, Go, Node and curl
 pass. API clients are not browsers, so turn the check off for the API
 hostname: **Rules → Configuration Rules**, match the hostname (for example
-`agents.example.com`) and set **Browser Integrity Check: Off**.
+`agents.example.com`) and set **Browser Integrity Check: Off**. To check,
+an unauthenticated request with urllib's User-Agent must get the API's own
+`401`, not `403`:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -A 'Python-urllib/3.12' https://agents.example.com/v1/sandboxes
+```
 
 Under **Network** in the zone settings, keep WebSockets enabled (the default).
 Cloudflare closes connections that are idle for 100 s; acd pings WebSocket
@@ -168,7 +223,7 @@ sudo systemctl stop ac-quick-tunnel
 ## 5. Verify
 
 ```sh
-sudo AC_API_KEY_FILE=/etc/agent-comp/dev-token LONG=1 \
+sudo AC_API_KEY_FILE=/etc/agent-comp/keys/smoke-test.token LONG=1 \
   scripts/host/smoke-api.sh https://computers.example.com
 ```
 

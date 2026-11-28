@@ -27,7 +27,7 @@ echo 'print(2+2)' | ./acctl put "$id" - /work/main.py
 ./acctl exec "$id" -- python3 /work/main.py
 ```
 
-Each API key owns its own resources. Other keys cannot enumerate or access your sandbox.
+Each API key name owns its own resources. Other names cannot enumerate or access your sandbox. Ask the operator for a key of your own rather than sharing one, so your sandboxes, quotas and revocation stay separate.
 
 ## Watch it
 

@@ -81,6 +81,7 @@ network:
 auth:
   # One "name:sha256hex" line per key. Create keys with:
   #   acctl keygen -append /etc/agent-comp/api-keys NAME
+  # list with acctl keys, remove with acctl revoke,
   # then reload with: systemctl reload acd (SIGHUP).
   api_keys_file: /etc/agent-comp/api-keys
 
@@ -105,7 +106,7 @@ shutdown:
 
 ## Operational behavior
 
-Key reload uses SIGHUP (`systemctl reload acd`). A restart for a configuration change checkpoints live sandboxes and restores them afterwards (`shutdown.mode`); a checkpointed sandbox whose image was removed from the configuration is dropped. User snapshots survive restarts. The installer preserves existing configuration files, so review new defaults when upgrading.
+Key reload uses SIGHUP (`systemctl reload acd`). Give each agent its own key name: a name may hold several keys so you can rotate without downtime (`acctl keygen` for the same name, then `acctl revoke -id`). When a name's last key is revoked, the reload stops its sandboxes and deletes its snapshots. A restart for a configuration change checkpoints live sandboxes and restores them afterwards (`shutdown.mode`); a checkpointed sandbox whose image was removed from the configuration is dropped. User snapshots survive restarts. The installer preserves existing configuration files, so review new defaults when upgrading.
 
 ## Activity log
 

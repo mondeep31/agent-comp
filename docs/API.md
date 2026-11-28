@@ -2,7 +2,9 @@
 
 Every `/v1` request needs `Authorization: Bearer <key>`. Keys come from
 `acctl keygen`; the key's name owns the sandboxes and snapshots it creates, and
-no key can see another key's resources (they get `404`). Each key is
+no other name can see them (it gets `404`). A name may have several keys, for
+rotation; when its last key is revoked, its sandboxes stop with
+`stop_reason: "api key revoked"` and its snapshots are deleted. Each key is
 rate-limited (`limits.requests_per_second` / `request_burst`).
 
 `GET /healthz` is unauthenticated, and so is `GET /`, which returns a short

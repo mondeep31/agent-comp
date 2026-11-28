@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Added:** `acctl keys` lists API keys by name and a short ID (a digest prefix), and `acctl revoke -id ID` or `-name NAME -all` removes them. A name may now have several keys, so keys rotate without downtime. `acctl keygen -o FILE` writes the new token to a root-only file instead of stdout.
+- **Added:** when a name's last key is revoked, the next key reload (or start) stops its sandboxes with `stop_reason: "api key revoked"` and deletes its snapshots.
+- **Docs:** issuing, rotating and revoking keys, and checking Cloudflare's Browser Integrity Check.
+
 ## v0.1.2 (2026-11-29)
 
 - **Added:** sandboxes survive an acd restart. On SIGTERM acd checkpoints every running or paused sandbox to `data_dir/checkpoints` and restores it on the next start with the same id, state, files, memory, processes and activity log (`shutdown.mode: checkpoint`, the default; `destroy` keeps the old behaviour). In-flight requests and connections drop; a crash or host reboot still loses running sandboxes.

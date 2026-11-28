@@ -23,7 +23,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mondeep31/agent-comp/internal/api"
-	"github.com/mondeep31/agent-comp/internal/auth"
 	"github.com/mondeep31/agent-comp/internal/client"
 	"github.com/mondeep31/agent-comp/internal/mcpserver"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
@@ -32,8 +31,12 @@ import (
 
 const usage = `usage: acctl <command> [args]
 
-Keys:
-  keygen [-append FILE] NAME    create an API key (token on stdout)
+Keys (on the server host, as root; reload acd after changes):
+  keygen [-append FILE] [-o TOKENFILE] NAME
+                                create an API key for NAME (token on stdout or in TOKENFILE)
+  keys [-file FILE]             list keys: name, id, comment (never the keys)
+  revoke [-file FILE] -id ID | -name NAME -all
+                                remove one key, or every key of NAME
 
 Sandboxes:
   create [flags]                create a sandbox and print it
@@ -131,6 +134,10 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	case "keygen":
 		return keygen(args)
+	case "keys":
+		return listKeys(args)
+	case "revoke":
+		return revoke(args)
 	case "ui":
 		return serveUI(ctx, args)
 	}
@@ -265,39 +272,6 @@ func run(ctx context.Context, args []string) error {
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command %q", cmd)
 	}
-}
-
-func keygen(args []string) error {
-	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
-	appendTo := fs.String("append", "", "append the digest line to this keys file")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 1 {
-		return errors.New("usage: acctl keygen [-append FILE] NAME")
-	}
-	token, line, err := auth.Generate(fs.Arg(0))
-	if err != nil {
-		return err
-	}
-	if *appendTo == "" {
-		fmt.Fprintf(os.Stderr, "add this line to the api keys file, then send acd SIGHUP:\n%s\n", line)
-	} else {
-		f, err := os.OpenFile(*appendTo, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintln(f, line); err != nil {
-			_ = f.Close()
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "added %q to %s; send acd SIGHUP to load it\n", fs.Arg(0), *appendTo)
-	}
-	fmt.Println(token)
-	return nil
 }
 
 func create(ctx context.Context, c *client.Client, args []string) error {

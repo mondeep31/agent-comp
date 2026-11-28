@@ -47,7 +47,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func startDaemon(t *testing.T, ctx context.Context, img config.Image, poolSize int) (c *client.Client, addr, token string) {
 	t.Helper()
 	cfg, token := testConfig(t, img, poolSize)
-	c, addr, _ = runDaemon(t, ctx, cfg, token)
+	c, addr, _, _ = runDaemon(t, ctx, cfg, token)
 	return c, addr, token
 }
 
@@ -82,7 +82,7 @@ func testConfig(t *testing.T, img config.Image, poolSize int) (config.Config, st
 
 // runDaemon starts acd on cfg. stop shuts it down as SIGTERM would; it runs
 // at cleanup if the test has not called it.
-func runDaemon(t *testing.T, ctx context.Context, cfg config.Config, token string) (c *client.Client, addr string, stop func() error) {
+func runDaemon(t *testing.T, ctx context.Context, cfg config.Config, token string) (c *client.Client, addr string, stop func() error, d *daemon.Daemon) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	d, err := daemon.New(ctx, cfg, log)
@@ -106,7 +106,7 @@ func runDaemon(t *testing.T, ctx context.Context, cfg config.Config, token strin
 		}
 	})
 	addr = ln.Addr().String()
-	return client.New("http://"+addr, token, nil), addr, stop
+	return client.New("http://"+addr, token, nil), addr, stop, d
 }
 
 func agentd(t *testing.T) []byte {
@@ -258,7 +258,7 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 1)
-	c, _, stop := runDaemon(t, ctx, cfg, token)
+	c, _, stop, _ := runDaemon(t, ctx, cfg, token)
 
 	live, err := c.Create(ctx, &api.CreateSandboxRequest{Env: map[string]string{"KEEP": "yes"}})
 	if err != nil {
@@ -307,7 +307,7 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	}
 	t.Logf("checkpoint of 2 sandboxes: %v", time.Since(start))
 	start = time.Now()
-	c, _, _ = runDaemon(t, ctx, cfg, token)
+	c, _, _, _ = runDaemon(t, ctx, cfg, token)
 	t.Logf("start with restore: %v", time.Since(start))
 
 	list, err := c.List(ctx)
@@ -349,6 +349,74 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	// The checkpoints were consumed.
 	if entries, _ := os.ReadDir(filepath.Join(cfg.DataDir, "checkpoints")); len(entries) != 0 {
 		t.Errorf("checkpoints left: %v", entries)
+	}
+}
+
+// TestKeyRotationAndRevocation reloads keys in a running daemon: a second
+// key for the same name keeps the owner's sandboxes, and removing every key
+// of a name stops them and makes the keys fail.
+func TestKeyRotationAndRevocation(t *testing.T) {
+	ci := testenv.CI(t)
+	rootfs := filepath.Join(t.TempDir(), "rootfs.ext4")
+	testenv.Rootfs(t, ci, rootfs, map[string]testenv.File{
+		"/usr/local/bin/agentd": {Data: agentd(t), Mode: 0o755},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 0)
+	agentTok, agentLine, err := auth.Generate("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.AppendKey(cfg.Auth.APIKeysFile, agentLine, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, addr, _, d := runDaemon(t, ctx, cfg, token)
+	agent := client.New("http://"+addr, agentTok, nil)
+	sb, err := agent.Create(ctx, &api.CreateSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Owner != "agent" {
+		t.Fatalf("owner = %q", sb.Owner)
+	}
+
+	// Rotate: a new key for the same name, then the old one goes.
+	newTok, newLine, err := auth.Generate("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.AppendKey(cfg.Auth.APIKeysFile, newLine, ""); err != nil {
+		t.Fatal(err)
+	}
+	oldID := agentLine[len("agent:"):][:auth.IDLen]
+	if _, err := auth.RemoveKeys(cfg.Auth.APIKeysFile, func(k auth.KeyInfo) bool { return k.ID == oldID }); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReloadKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.List(ctx); err == nil {
+		t.Fatal("old key still works after rotation")
+	}
+	agent = client.New("http://"+addr, newTok, nil)
+	if res, err := agent.Exec(ctx, sb.ID, &sandbox.ExecRequest{Argv: []string{"true"}}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("sandbox after rotation = %+v, %v", res, err)
+	}
+
+	// Revoke the name: its sandbox stops.
+	if _, err := auth.RemoveKeys(cfg.Auth.APIKeysFile, func(k auth.KeyInfo) bool { return k.Name == "agent" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReloadKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.List(ctx); err == nil {
+		t.Fatal("revoked key still works")
+	}
+	got, err := d.Manager().Get("agent", sb.ID)
+	if err != nil || got.State != sandbox.StateStopped || got.StopReason != sandbox.ReasonKeyRevoked {
+		t.Fatalf("after revocation = %+v, %v", got, err)
 	}
 }
 

@@ -42,13 +42,25 @@ func (d *Daemon) Manager() *sandbox.Manager { return d.manager }
 // MetricsHandler serves Prometheus metrics.
 func (d *Daemon) MetricsHandler() http.Handler { return d.metrics.Handler() }
 
-// ReloadKeys re-reads the API keys file.
-func (d *Daemon) ReloadKeys() error {
+// ReloadKeys re-reads the API keys file. Owners left with no key lose their
+// sandboxes and snapshots; owners that still have a key (a rotation) keep them.
+func (d *Daemon) ReloadKeys(ctx context.Context) error {
 	if err := d.keys.Reload(); err != nil {
 		return err
 	}
 	d.log.Info("api keys reloaded", "keys", d.keys.Len())
+	d.removeRevokedOwners(ctx)
 	return nil
+}
+
+// removeRevokedOwners removes the sandboxes and snapshots of owners that no
+// longer have an API key.
+func (d *Daemon) removeRevokedOwners(ctx context.Context) {
+	for _, owner := range d.manager.Owners() {
+		if !d.keys.Has(owner) {
+			d.manager.RevokeOwner(ctx, owner)
+		}
+	}
 }
 
 // Serve serves the API on ln until ctx ends, then shuts down gracefully.

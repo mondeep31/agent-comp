@@ -69,7 +69,7 @@ func run() error {
 	signal.Notify(hup, syscall.SIGHUP)
 	go func() {
 		for range hup {
-			if err := d.ReloadKeys(); err != nil {
+			if err := d.ReloadKeys(ctx); err != nil {
 				logger.Error("reloading api keys", "err", err)
 			}
 		}
