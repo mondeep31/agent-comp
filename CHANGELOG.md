@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.1 (2026-11-29)
+
 - **Fixed:** `GET /v1/snapshots` returns `[]` instead of `null` when a key has no snapshots.
 - **Added:** `scripts/test/client-e2e.sh`, an end-to-end test of one `acctl` binary against a live server (CLI, snapshot and fork, desktop actions, MCP over stdio, `acctl ui`), for macOS and Linux.
 - **Added:** a CI job on native Linux arm64 that runs the client-side test suites and checks the released `acctl`.

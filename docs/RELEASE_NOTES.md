@@ -1,6 +1,12 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's in this release**
+**What's new in v0.1.1**
+
+- **Fixed:** `GET /v1/snapshots` returns `[]` instead of `null` when a key has no snapshots.
+- **Added:** `scripts/test/client-e2e.sh`, an end-to-end test of one `acctl` binary against a live server, and a native Linux arm64 CI job.
+- **Docs:** how to turn off Cloudflare's Browser Integrity Check, which rejects Python's `urllib`.
+
+**What's in the release**
 
 - **Sandboxes:** create, exec (HTTP or streaming WebSocket), files, pause and resume, snapshot and fork, TTL and idle limits, per-key quotas.
 - **Isolation:** one VM per sandbox under jailer, its own network namespace with an nftables egress policy (no host, LAN, tailnet or metadata access), and a control channel over vsock only.
@@ -17,4 +23,4 @@ agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, c
 
 Install guide: [docs/DEPLOY.md](https://github.com/mondeep31/agent-comp/blob/main/docs/DEPLOY.md). Documentation: https://mondeep31.github.io/agent-comp/
 
-This is a first release, from a single-host development deployment: running sandboxes and user snapshots don't survive an acd restart.
+This comes from a single-host development deployment: running sandboxes and user snapshots don't survive an acd restart.
