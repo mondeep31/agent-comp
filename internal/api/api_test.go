@@ -107,6 +107,28 @@ func TestAuth(t *testing.T) {
 	}
 }
 
+func TestRootDescribesTheService(t *testing.T) {
+	e := setup(t, nil)
+	for path, want := range map[string]int{"/": http.StatusOK, "/nope": http.StatusNotFound} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: %d", path, resp.StatusCode)
+		}
+		if path == "/" && !strings.Contains(string(body), "agent-comp") {
+			t.Fatalf("root body = %s", body)
+		}
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	e := setup(t, func(_ *config.Limits, o *api.Options) { o.RequestsPerSecond, o.Burst = 0.001, 2 })
 	for range 2 {

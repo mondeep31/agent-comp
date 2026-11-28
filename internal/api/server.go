@@ -140,6 +140,16 @@ func (s *Server) Handler() http.Handler {
 	route(root, "GET /healthz", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}))
+	// A person opening the endpoint in a browser learns what it is.
+	route(root, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{
+			"service": "agent-comp",
+			"about":   "Computers for AI agents. This is an API: use acctl or an MCP client with an API key.",
+			"docs":    "https://mondeep31.github.io/agent-comp/",
+			"mcp":     "/v1/mcp",
+			"health":  "/healthz",
+		})
+	}))
 	root.Handle("/v1/", s.authenticate(v1))
 	return s.recoverAndLog(root)
 }
