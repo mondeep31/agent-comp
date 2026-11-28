@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Added:** sandboxes keep running when acd restarts or crashes. Firecracker now runs in its own PID namespace, detached from acd and tracked by pidfd, and acd keeps a state file per sandbox; the next acd adopts every VM that is still running (after checking its pid, start time, uid and cgroup), with its network namespace, under the same id and state. Nothing in the guest pauses and its connections stay open. `shutdown.mode: auto` (the new default) does this on a restart and saves sandboxes to disk when the host is shutting down; `detach`, `checkpoint` and `destroy` force one behaviour.
+- **Changed:** VM consoles go to `console.log` in each jail directory (capped at 1 MiB) instead of a pipe into acd. Drivers create and place VM disks themselves (`vmm.VM.Save` writes a whole saved VM).
+- **Fixed:** a `chroot_base` long enough to push socket paths past 107 bytes made every VM time out at start; it now fails with a clear error.
+
 ## v0.1.5 (2026-11-29)
 
 - **Fixed:** VMs left running after acd crashed or was killed with `kill -9`. Firecracker's parent-death signal is cleared when jailer drops to the VM's uid, so the VMMs outlived acd, holding memory until the host rebooted. On start, acd now kills every VM in its cgroup tree with `cgroup.kill`, and stopping a VM also kills anything left in its cgroup. Found while checking v0.1.4's crash recovery on the live server.

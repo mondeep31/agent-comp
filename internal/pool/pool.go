@@ -318,6 +318,20 @@ func (p *Pool) restore(ctx context.Context, key golden.Key) (*Instance, error) {
 	return p.Restore(ctx, snap)
 }
 
+// Adopt takes over a VM a previous process left running, as an instance of
+// key, and reports whether it is paused. The driver must support adoption.
+func (p *Pool) Adopt(ctx context.Context, id string, key golden.Key) (*Instance, bool, error) {
+	a, ok := p.opts.Driver.(vmm.Adopter)
+	if !ok {
+		return nil, false, errors.New("pool: driver cannot adopt vms")
+	}
+	vm, paused, err := a.Adopt(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	return NewInstance(id, key, vm, func(ctx context.Context) error { return p.destroy(ctx, id, vm) }), paused, nil
+}
+
 // Restore starts a new, running VM from any snapshot, such as a user's fork.
 func (p *Pool) Restore(ctx context.Context, snap *golden.Snapshot) (*Instance, error) {
 	return p.RestoreAs(ctx, NewID(), snap, RestoreOptions{Resume: true})

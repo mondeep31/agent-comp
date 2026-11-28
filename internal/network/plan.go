@@ -156,6 +156,23 @@ func (a *allocator) lease(id string, slot int) lease {
 	}
 }
 
+// claim records an existing lease for id in slot, for a VM adopted from a
+// previous process.
+func (a *allocator) claim(id string, slot int) (lease, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if slot < 0 || slot >= len(a.used) {
+		return lease{}, fmt.Errorf("network: slot %d out of range", slot)
+	}
+	if a.used[slot] {
+		return lease{}, fmt.Errorf("network: slot %d is taken", slot)
+	}
+	a.used[slot] = true
+	l := a.lease(id, slot)
+	a.byID[id] = l
+	return l, nil
+}
+
 func (a *allocator) release(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

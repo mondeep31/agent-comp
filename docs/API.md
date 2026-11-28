@@ -68,10 +68,11 @@ A sandbox is `running`, `paused` or `stopped`. It pauses after
 resumes it transparently. At `expires_at` it stops; stopped sandboxes are
 listed (with `stop_reason`) for 10 minutes.
 
-Across an acd restart, running and paused sandboxes keep their id and state
-(see Restarting in DEPLOY.md). Their activity log gains a `lifecycle` event
-with reason `restored after acd restart`; requests and streams in flight at
-the restart fail and should be retried.
+Across an acd restart or crash, running and paused sandboxes keep their id
+and state (see Restarting in DEPLOY.md). Their activity log gains a
+`lifecycle` event with reason `adopted after acd restart` (the VM kept
+running) or `restored after acd restart` (it came back from disk). Requests
+and streams in flight at the restart fail and should be retried.
 
 ## Commands
 

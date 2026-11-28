@@ -84,6 +84,34 @@ func (c *apiClient) patch(ctx context.Context, path string, body any) error {
 	return c.do(ctx, http.MethodPatch, path, body)
 }
 
+// paused asks the VMM whether its vCPUs are paused (GET / reports
+// "Running", "Paused" or "Not started").
+func (c *apiClient) paused(ctx context.Context) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/", nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("firecracker GET /: %w", err)
+	}
+	defer resp.Body.Close()
+	var info struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&info); err != nil {
+		return false, fmt.Errorf("firecracker GET /: %w", err)
+	}
+	switch info.State {
+	case "Paused":
+		return true, nil
+	case "Running":
+		return false, nil
+	default:
+		return false, fmt.Errorf("firecracker: vm is %q", info.State)
+	}
+}
+
 func (c *apiClient) close() {
 	c.http.CloseIdleConnections()
 }

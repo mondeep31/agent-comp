@@ -155,6 +155,7 @@ func (m *Manager) checkpointOne(ctx context.Context, sb *sandbox) bool {
 	// so it ends here without a stop event; marking it stopped first keeps
 	// watch from reporting the VM's exit as a crash.
 	sb.info.State, sb.info.StopReason = StateStopped, "checkpointed"
+	m.dropRecordLocked(sb)
 	sctx, cancel := stopContext(ctx)
 	defer cancel()
 	if err := sb.inst.Destroy(sctx); err != nil {
@@ -396,6 +397,9 @@ func (m *Manager) restoreOne(ctx context.Context, id, dir string) (err error) {
 	}
 	m.sandboxes[id] = sb
 	m.mu.Unlock()
+	sb.mu.Lock()
+	m.writeRecordLocked(sb)
+	sb.mu.Unlock()
 	go m.watch(context.WithoutCancel(ctx), sb)
 	m.log.Info("sandbox restored", "id", id, "owner", info.Owner, "state", info.State)
 	return nil

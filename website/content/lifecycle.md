@@ -28,9 +28,9 @@ The fork gets its own hostname, clock, and entropy configuration. Snapshot owner
 
 ## Restart behavior
 
-**Restarting acd keeps running and paused sandboxes and user snapshots.** On shutdown acd saves each sandbox to disk (`shutdown.mode: checkpoint`, the default) and restores it on the next start under the same ID and state, with its files, memory, background processes and activity log. Commands, WebSockets and VNC sessions in flight at the restart are dropped, as are the guest's open TCP connections; retry them. The TTL keeps counting while acd is down.
+**Restarting acd, or acd crashing, does not stop sandboxes.** Their VMs keep running while acd is down, and the next acd process takes them over under the same ID and state: processes, memory, files and the guest's own network connections are untouched. Commands, WebSockets and VNC sessions that were running through acd at the time are dropped; retry them.
 
-A crash or host reboot still loses running sandboxes. Sandboxes that have been paused for a minute (idle sandboxes pause on their own) and user snapshots survive it. Export files that must outlive the sandbox. With `shutdown.mode: destroy`, a restart stops every sandbox.
+When the host itself reboots, acd saves sandboxes to disk first and restores them afterwards, with their files, memory and processes (open connections drop). A host crash or power loss loses running sandboxes; sandboxes that had been paused for a minute (idle sandboxes pause on their own) and user snapshots survive it. Export files that must outlive the sandbox. With `shutdown.mode: destroy`, a restart stops every sandbox.
 
 ## Long-running commands
 

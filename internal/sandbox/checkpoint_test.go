@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/guest/guesttest"
+	"github.com/mondeep31/agent-comp/internal/pool"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
 
@@ -380,4 +382,144 @@ func TestCleanCheckpointReusesThePausedSave(t *testing.T) {
 	}
 	// Restored paused sandboxes are saved again, so a later crash keeps them.
 	waitFor(t, "the re-save", func() bool { _, err := os.Stat(meta); return err == nil })
+}
+
+// adoptFixture keeps state files, and adopts from the fake source's VMs, which
+// keep "running" across a manager restart like real VMs outliving acd.
+func adoptFixture(t *testing.T) *fixture {
+	t.Helper()
+	return checkpointFixture(t, func(o *sandbox.Options) {
+		o.StateDir = filepath.Join(filepath.Dir(o.SnapshotDir), "state")
+	})
+}
+
+func (f *fixture) adoptFn(t *testing.T) sandbox.AdoptFunc {
+	return func(_ context.Context, id string, key golden.Key) (*pool.Instance, bool, error) {
+		for _, vm := range f.src.VMs() {
+			if vm.ID() == id && !vm.Stopped() {
+				return pool.NewInstance(id, key, vm, vm.Stop), vm.Paused(), nil
+			}
+		}
+		return nil, false, errors.New("no such vm")
+	}
+}
+
+// crashAdopt abandons the manager without any shutdown and adopts its VMs in
+// a new one, like acd being killed while its VMs keep running.
+func (f *fixture) crashAdopt(t *testing.T) int {
+	t.Helper()
+	m, err := sandbox.New(f.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close(context.Background()) })
+	f.m = m
+	n := f.m.AdoptSandboxes(t.Context(), f.adoptFn(t))
+	f.m.RestoreCheckpoints(t.Context())
+	f.m.DropStaleRecords()
+	return n
+}
+
+func TestAdoptAfterCrashKeepsVMsAndRecords(t *testing.T) {
+	f := adoptFixture(t)
+	running, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", Metadata: map[string]string{"k": "v"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.m, "alice", running.ID, "/work/state", "kept")
+	paused, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "bob", paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cursor, _, err := f.m.Events("alice", running.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This sandbox's VM dies with the old process.
+	vmByID(t, f.src, gone.ID).Crash()
+	waitState(t, f.m, "alice", gone.ID, sandbox.StateStopped)
+	vms := len(f.src.VMs())
+
+	if n := f.crashAdopt(t); n != 2 {
+		t.Fatalf("adopted %d, want 2", n)
+	}
+	if len(f.src.VMs()) != vms {
+		t.Fatal("adoption started new vms")
+	}
+	got, err := f.m.Get("alice", running.ID)
+	if err != nil || got.State != sandbox.StateRunning || got.Metadata["k"] != "v" || !got.CreatedAt.Equal(running.CreatedAt) {
+		t.Fatalf("running = %+v, %v", got, err)
+	}
+	if v := readFile(t, f.m, "alice", running.ID, "/work/state"); v != "kept" {
+		t.Fatalf("file = %q", v)
+	}
+	if got, _ := f.m.Get("bob", paused.ID); got.State != sandbox.StatePaused {
+		t.Fatalf("paused = %+v", got)
+	}
+	if _, err := f.m.Get("alice", gone.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("dead sandbox came back: %v", err)
+	}
+	// Events after the old cursor are flagged: a gap covers what the old
+	// process may have handed out after its last flush.
+	evs, _, truncated, err := f.m.Events("alice", running.ID, cursor, 0)
+	if err != nil || !truncated || len(evs) == 0 || evs[len(evs)-1].Reason != sandbox.ReasonAdopted {
+		t.Fatalf("events after adoption = %+v truncated=%v err=%v", evs, truncated, err)
+	}
+	if entries, _ := os.ReadDir(f.opts.StateDir); len(entries) != 2 {
+		t.Fatalf("state files = %v, want 2", entries)
+	}
+}
+
+func TestDetachHandsOverToTheNextProcess(t *testing.T) {
+	f := adoptFixture(t)
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.m, "alice", sb.ID, "/work/a", "1")
+	f.m.Detach()
+	if vmByID(t, f.src, sb.ID).Stopped() {
+		t.Fatal("Detach stopped the vm")
+	}
+	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"}); !errors.Is(err, sandbox.ErrClosed) {
+		t.Fatalf("Create after Detach: %v", err)
+	}
+	if n := f.crashAdopt(t); n != 1 {
+		t.Fatalf("adopted %d", n)
+	}
+	// A clean detach flushed the log: the old events are all there.
+	evs, _, _, err := f.m.Events("alice", sb.ID, 0, 0)
+	if err != nil || len(evs) != 2 || evs[0].Reason != "created" || evs[1].Reason != sandbox.ReasonAdopted {
+		t.Fatalf("events = %+v, %v", evs, err)
+	}
+}
+
+func TestStoppedAndDeletedSandboxesLeaveNoRecord(t *testing.T) {
+	f := adoptFixture(t)
+	a, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Delete(t.Context(), "alice", a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(2 * time.Hour)
+	f.m.Reap(t.Context())
+	if got, _ := f.m.Get("alice", b.ID); got.State != sandbox.StateStopped {
+		t.Fatalf("b = %+v", got)
+	}
+	if entries, _ := os.ReadDir(f.opts.StateDir); len(entries) != 0 {
+		t.Fatalf("state files left: %v", entries)
+	}
 }

@@ -164,3 +164,22 @@ func TestNewLogFromContinuesSequence(t *testing.T) {
 		t.Fatalf("empty seed: seq = %d", e.Seq)
 	}
 }
+
+func TestSkipLeavesAGapThatReadsAsTruncated(t *testing.T) {
+	l := activity.NewLog(10, nil)
+	l.Append(activity.Event{})
+	l.Append(activity.Event{})
+	l.Skip(100)
+	if e := l.Append(activity.Event{}); e.Seq != 103 {
+		t.Fatalf("seq after skip = %d", e.Seq)
+	}
+	if evs, _, truncated := l.Since(2, 0); len(evs) != 1 || !truncated {
+		t.Fatalf("Since(2) across the gap = %v truncated=%v", seqs(evs), truncated)
+	}
+	if evs, _, truncated := l.Since(0, 0); len(evs) != 3 || !truncated {
+		t.Fatalf("Since(0) = %v truncated=%v", seqs(evs), truncated)
+	}
+	if _, _, truncated := l.Since(103, 0); truncated {
+		t.Fatal("caught-up reader reported truncated")
+	}
+}

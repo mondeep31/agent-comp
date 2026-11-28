@@ -33,6 +33,12 @@ type Config struct {
 
 // Shutdown modes.
 const (
+	// ShutdownAuto detaches when only acd is restarting and checkpoints when
+	// the host is shutting down, since VMs do not survive a reboot.
+	ShutdownAuto = "auto"
+	// ShutdownDetach leaves VMs running for the next acd process to adopt:
+	// nothing pauses, and guest connections stay open.
+	ShutdownDetach = "detach"
 	// ShutdownCheckpoint saves sandboxes to disk on shutdown and restores
 	// them on the next start.
 	ShutdownCheckpoint = "checkpoint"
@@ -42,7 +48,8 @@ const (
 
 // Shutdown configures what happens to sandboxes when acd stops.
 type Shutdown struct {
-	// Mode is ShutdownCheckpoint or ShutdownDestroy.
+	// Mode is ShutdownAuto, ShutdownDetach, ShutdownCheckpoint or
+	// ShutdownDestroy.
 	Mode string `yaml:"mode"`
 	// Timeout bounds the whole shutdown. Sandboxes not yet saved when it
 	// ends are destroyed. Keep systemd's TimeoutStopSec above it.
@@ -235,7 +242,7 @@ func Default() Config {
 		},
 		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
 		Activity: Activity{MaxEvents: 1000},
-		Shutdown: Shutdown{Mode: ShutdownCheckpoint, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
+		Shutdown: Shutdown{Mode: ShutdownAuto, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
 	}
 }
 
@@ -367,8 +374,11 @@ func (c *Config) Validate() error {
 
 	check(c.Activity.MaxEvents >= 1 && c.Activity.MaxEvents <= 100000, "activity.max_events must be in [1, 100000]")
 
-	check(c.Shutdown.Mode == ShutdownCheckpoint || c.Shutdown.Mode == ShutdownDestroy,
-		"shutdown.mode must be %q or %q", ShutdownCheckpoint, ShutdownDestroy)
+	switch c.Shutdown.Mode {
+	case ShutdownAuto, ShutdownDetach, ShutdownCheckpoint, ShutdownDestroy:
+	default:
+		check(false, "shutdown.mode must be %q, %q, %q or %q", ShutdownAuto, ShutdownDetach, ShutdownCheckpoint, ShutdownDestroy)
+	}
 	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
 	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
 	check(c.Shutdown.CheckpointPausedAfter >= 0, "shutdown.checkpoint_paused_after must be >= 0")

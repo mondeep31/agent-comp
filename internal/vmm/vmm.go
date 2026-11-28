@@ -111,6 +111,24 @@ type RestoreSpec struct {
 	Resume bool
 }
 
+// Adoptable is a VM a previous process left running.
+type Adoptable struct {
+	ID string
+	// PID is the VMM's host pid; NetNS the namespace path it was started in.
+	PID   int
+	NetNS string
+}
+
+// Adopter takes over VMs that outlived the process that started them.
+type Adopter interface {
+	// Adoptable lists the leftover VMs that can still be adopted.
+	Adoptable() []Adoptable
+	// Adopt takes over one and reports whether its vCPUs are paused.
+	Adopt(ctx context.Context, id string) (vm VM, paused bool, err error)
+	// ReleaseUnadopted stops every leftover VM nobody adopted.
+	ReleaseUnadopted(ctx context.Context) []string
+}
+
 // Driver creates VMs.
 type Driver interface {
 	// Boot starts a VM from a kernel and returns once the guest is running.

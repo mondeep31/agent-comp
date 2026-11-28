@@ -107,6 +107,14 @@ func NewLogFrom(size int, now func() time.Time, events []Event) *Log {
 	return l
 }
 
+// Skip advances the next sequence number by n without recording events, so
+// numbers that may have been handed out before a crash are never reused.
+func (l *Log) Skip(n uint64) {
+	l.mu.Lock()
+	l.next += n
+	l.mu.Unlock()
+}
+
 // Append records e, filling in Seq and Time, and returns it.
 func (l *Log) Append(e Event) Event {
 	l.mu.Lock()
@@ -136,14 +144,13 @@ func (l *Log) Append(e Event) Event {
 
 // Since returns up to limit events with Seq > after, oldest first (limit <= 0
 // means all retained). next is the Seq to pass as after to continue, and
-// truncated reports whether events after `after` were already overwritten.
+// truncated reports whether events after `after` are missing: overwritten,
+// or lost in a restart (see Skip).
 func (l *Log) Since(after uint64, limit int) (events []Event, next uint64, truncated bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := len(l.buf)
-	if n > 0 && l.at(0).Seq > after+1 {
-		truncated = true
-	}
+	prev := after
 	for i := range n {
 		e := l.at(i)
 		if e.Seq <= after {
@@ -152,6 +159,10 @@ func (l *Log) Since(after uint64, limit int) (events []Event, next uint64, trunc
 		if limit > 0 && len(events) == limit {
 			break
 		}
+		if e.Seq != prev+1 {
+			truncated = true
+		}
+		prev = e.Seq
 		events = append(events, e)
 	}
 	next = after

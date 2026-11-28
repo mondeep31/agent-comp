@@ -278,30 +278,36 @@ uid ranges, so they run safely next to the production acd.
 
 ### Restarting
 
-Restarting acd keeps sandboxes and snapshots. With `shutdown.mode:
-checkpoint` (the default), acd pauses every running or paused sandbox on
-SIGTERM and saves its memory, disk and activity log to
-`data_dir/checkpoints`. On the next start it restores each one under the
-same id, owner, state, TTL and metadata, before the warm pool refills.
+Restarting acd, or acd crashing, does not stop sandboxes. Firecracker runs
+each VM in its own PID namespace, detached from acd, and acd keeps a state
+file per sandbox in `data_dir/state`. A new acd process adopts every VM that
+is still running: it checks each one's pid, uid and cgroup, takes over its
+network namespace and serves it under the same id, owner, state, TTL and
+metadata. With `shutdown.mode: auto` (the default) this is what a restart
+does.
 
-- What survives: files, memory, background processes, environment and
-  hostname, the activity log (event cursors stay valid) and every user
-  snapshot.
-- What does not: in-flight commands, exec and event WebSockets, live VNC
-  sessions, human control of a screen, and the guest's own open TCP
-  connections. Clients reconnect. The guest's clock is reset on restore.
-- The TTL keeps running while acd is down; the idle timer restarts.
-- A sandbox that cannot be saved within `shutdown.timeout`, or that does
-  not fit on disk (checkpoints need about each sandbox's memory in free
-  space; overlays are moved, not copied), is stopped as before.
-- A crash, `kill -9` or a host reboot still loses running sandboxes. Paused
-  sandboxes survive them: once a sandbox has stayed paused for
-  `shutdown.checkpoint_paused_after` (default 1m) it is saved to disk with
-  its VM kept, and the save is dropped when it resumes. Idle sandboxes pause
-  on their own, so most sandboxes nobody is using are covered. User snapshots
-  survive those too.
+- Nothing in the guest pauses: processes keep running, and the guest's own
+  network connections stay open. A `systemctl restart acd` takes about a
+  second on the dev host, during which the API is unavailable.
+- Requests in flight drop: commands started through acd (their output
+  streams through it), exec and event WebSockets, and live VNC sessions.
+  Clients retry. Background processes started inside the guest are not
+  affected. Human control of a screen resets.
+- The activity log carries over. After a clean restart it is complete; after
+  a crash, events from the last few seconds may be missing, and readers see
+  `truncated` for that gap.
+- If a VM did not survive (it crashed, or the host rebooted), acd falls back
+  to the sandbox's saved copy: a sandbox that stayed paused for
+  `shutdown.checkpoint_paused_after` (default 1m) is saved to disk, so it
+  comes back paused. Running sandboxes without a save are gone.
+- When the host itself is shutting down, `auto` saves every sandbox to
+  `data_dir/checkpoints` instead (VMs cannot outlive a reboot) and restores
+  them on the next boot. Saving takes `shutdown.timeout` at most; see
+  docs/BENCHMARKS.md for sizing it. `shutdown.mode: checkpoint` always does
+  this, `detach` never does.
 - Upgrading Firecracker invalidates checkpoints and snapshots it did not
-  write; acd drops them with a warning.
+  write; acd drops them with a warning. Running VMs keep the binary they
+  started with.
 
 `shutdown.mode: destroy` stops every sandbox on shutdown instead. Golden
 snapshots are kept either way. Changing an image or its boot args changes

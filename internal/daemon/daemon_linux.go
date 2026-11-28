@@ -69,7 +69,10 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		MaxVMs:         cfg.Limits.MaxSandboxes + cfg.TotalPoolSize() + goldenHeadroom,
 		MemoryMaxMiB:   fc.CgroupMemoryMaxMiB,
 		CPUWeight:      fc.CgroupCPUWeight,
-		Logger:         log,
+		// Every mode keeps leftover VMs to adopt at startup: a crash
+		// leaves them running whatever the shutdown mode.
+		Adopt:  true,
+		Logger: log,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("vmm driver: %w", err)
@@ -82,7 +85,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		if err != nil {
 			return nil, err
 		}
-		p, err := network.New(ctx, ncfg, log)
+		p, err := network.New(ctx, ncfg, log, driver.Adoptable()...)
 		if err != nil {
 			return nil, fmt.Errorf("network: %w", err)
 		}
@@ -134,6 +137,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		Limits:         cfg.Limits,
 		Activity:       cfg.Activity,
 		SnapshotDir:    filepath.Join(cfg.DataDir, "snapshots"),
+		StateDir:       filepath.Join(cfg.DataDir, "state"),
 		FirecrackerBin: fc.Binary,
 		// Restored in either mode, so switching to destroy still brings
 		// back what the last run saved.
@@ -147,16 +151,42 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		_ = vms.Close(ctx)
 		return nil, err
 	}
-	// Before the pool fills, so restored sandboxes get memory first.
+	// Before the pool fills, so existing sandboxes get memory first. VMs that
+	// kept running are adopted; sandboxes saved to disk are restored; any
+	// other leftover VM (a warm pool VM, a half-created sandbox) is stopped.
+	d.manager.AdoptSandboxes(ctx, func(ctx context.Context, id string, key golden.Key) (*pool.Instance, bool, error) {
+		return vms.Adopt(ctx, id, key)
+	})
 	d.manager.RestoreCheckpoints(ctx)
+	d.manager.DropStaleRecords()
+	for _, id := range driver.ReleaseUnadopted(ctx) {
+		if netProvider != nil {
+			_ = netProvider.Detach(ctx, id)
+		}
+	}
 	// Keys revoked while acd was down.
 	d.removeRevokedOwners(ctx)
 	vms.Start(ctx)
 	d.metrics.Watch(d.manager.Stats, vms.Stats)
 	go d.manager.Run(ctx, reapInterval)
-	closeManager := func(ctx context.Context) error { d.manager.Close(ctx); return nil }
-	if cfg.Shutdown.Mode == config.ShutdownCheckpoint {
-		closeManager = d.manager.Checkpoint
+	closeManager := func(ctx context.Context) error {
+		mode := cfg.Shutdown.Mode
+		if mode == config.ShutdownAuto {
+			mode = config.ShutdownDetach
+			if hostStopping(ctx) {
+				mode = config.ShutdownCheckpoint
+			}
+		}
+		log.Info("shutting down", "mode", mode)
+		switch mode {
+		case config.ShutdownDetach:
+			d.manager.Detach()
+		case config.ShutdownCheckpoint:
+			return d.manager.Checkpoint(ctx)
+		default:
+			d.manager.Close(ctx)
+		}
+		return nil
 	}
 	d.closers = []func(context.Context) error{closeManager, vms.Close}
 	newAPI(d)

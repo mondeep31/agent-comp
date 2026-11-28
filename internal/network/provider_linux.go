@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -27,8 +28,10 @@ type Provider struct {
 var _ vmm.NetworkProvider = (*Provider)(nil)
 
 // New installs the host ruleset, enables forwarding and removes namespaces
-// left behind by a previous run.
-func New(ctx context.Context, cfg Config, log *slog.Logger) (*Provider, error) {
+// left behind by a previous run, except those of the VMs in keep (VM id to
+// the pid of the VMM inside the namespace), which a previous process left
+// running and are being adopted: their namespaces and leases are taken over.
+func New(ctx context.Context, cfg Config, log *slog.Logger, keep ...vmm.Adoptable) (*Provider, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -42,7 +45,15 @@ func New(ctx context.Context, cfg Config, log *slog.Logger) (*Provider, error) {
 		}
 	}
 	p := &Provider{cfg: cfg, alloc: alloc, log: log.With("component", "network")}
-	p.cleanupStale(ctx)
+	kept := map[string]bool{}
+	for _, a := range keep {
+		if err := p.adopt(ctx, a); err != nil {
+			p.log.Warn("not keeping network of leftover vm", "id", a.ID, "err", err)
+			continue
+		}
+		kept[a.ID] = true
+	}
+	p.cleanupStale(ctx, kept)
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o600); err != nil {
 		return nil, fmt.Errorf("network: enabling ip_forward: %w", err)
 	}
@@ -130,19 +141,93 @@ func (p *Provider) Detach(ctx context.Context, id string) error {
 	return nil
 }
 
-// cleanupStale removes namespaces and veths from a previous process.
-func (p *Provider) cleanupStale(ctx context.Context) {
+// Attached returns the attachment of a VM whose lease was taken over.
+func (p *Provider) Attached(id string) (*vmm.Network, bool) {
+	l, ok := p.alloc.get(id)
+	if !ok {
+		return nil, false
+	}
+	return &vmm.Network{NetNSPath: l.nsPath(), TapName: TapName, GuestMAC: GuestMAC, BandwidthMbps: p.cfg.BandwidthMbps}, true
+}
+
+// adopt takes over the namespace of a VM left running by a previous process.
+// The namespace stays alive while the VMM is in it, but the bind mount that
+// names it may be gone (it lived in the old process's mount namespace), so
+// it is re-pinned from the VMM's pid. The lease slot comes from the
+// namespace's uplink interface name.
+func (p *Provider) adopt(ctx context.Context, a vmm.Adoptable) error {
+	ns := nsPrefix(p.cfg.Instance) + a.ID
+	want := "/var/run/netns/" + ns
+	if a.NetNS != want {
+		return fmt.Errorf("vm was started in %q, want %q", a.NetNS, want)
+	}
+	own := fmt.Sprintf("/proc/%d/ns/net", a.PID)
+	if !sameNetns(want, own) {
+		_ = run(ctx, "", "ip", "netns", "del", ns)
+		if err := run(ctx, "", "ip", "netns", "attach", ns, strconv.Itoa(a.PID)); err != nil {
+			return fmt.Errorf("re-pinning namespace: %w", err)
+		}
+		if !sameNetns(want, own) {
+			return errors.New("namespace does not match the vm's")
+		}
+	}
+	// sysfs shows the mounting namespace's interfaces, not the current
+	// thread's, so ask ip inside the VMM's own namespace.
+	out, err := exec.CommandContext(ctx, "nsenter", "--net="+own, "--", "ip", "-o", "link", "show").Output() //nolint:gosec // fixed tools; the path is built from a pid
+	if err != nil {
+		return fmt.Errorf("listing links: %w", err)
+	}
+	slot := -1
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		name, _, _ := strings.Cut(strings.TrimSuffix(f[1], ":"), "@")
+		if hexSlot, ok := strings.CutPrefix(name, nsIfPrefix); ok {
+			if n, err := strconv.ParseInt(hexSlot, 16, 32); err == nil {
+				slot = int(n)
+			}
+		}
+	}
+	if slot < 0 {
+		return errors.New("no uplink interface in the namespace")
+	}
+	if _, err := p.alloc.claim(a.ID, slot); err != nil {
+		return err
+	}
+	return nil
+}
+
+// sameNetns reports whether two namespace paths name the same namespace.
+func sameNetns(a, b string) bool {
+	var sa, sb unix.Stat_t
+	if unix.Stat(a, &sa) != nil || unix.Stat(b, &sb) != nil {
+		return false
+	}
+	return sa.Dev == sb.Dev && sa.Ino == sb.Ino
+}
+
+// cleanupStale removes namespaces and veths from a previous process, except
+// those of the kept VMs.
+func (p *Provider) cleanupStale(ctx context.Context, kept map[string]bool) {
 	entries, _ := os.ReadDir("/var/run/netns")
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), nsPrefix(p.cfg.Instance)) {
+		if id, ok := strings.CutPrefix(e.Name(), nsPrefix(p.cfg.Instance)); ok && !kept[id] {
 			if err := run(ctx, "", "ip", "netns", "del", e.Name()); err == nil {
 				p.log.Info("removed stale namespace", "netns", e.Name())
 			}
 		}
 	}
+	keptIfs := map[string]bool{}
+	for id := range kept {
+		if l, ok := p.alloc.get(id); ok {
+			keptIfs[l.hostIf] = true
+		}
+	}
 	links, _ := os.ReadDir("/sys/class/net")
 	for _, e := range links {
-		if strings.HasPrefix(e.Name(), hostIfPrefix(p.cfg.Instance)) {
+		if strings.HasPrefix(e.Name(), hostIfPrefix(p.cfg.Instance)) && !keptIfs[e.Name()] {
 			_ = run(ctx, "", "ip", "link", "del", e.Name())
 		}
 	}

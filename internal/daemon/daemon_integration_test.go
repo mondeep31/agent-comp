@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/mondeep31/agent-comp/internal/api"
 	"github.com/mondeep31/agent-comp/internal/auth"
@@ -32,6 +34,8 @@ import (
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 	"github.com/mondeep31/agent-comp/internal/testenv"
 )
+
+const cgroupRoot = "/sys/fs/cgroup"
 
 type bearer string
 
@@ -74,6 +78,9 @@ func testConfig(t *testing.T, img config.Image, poolSize int) (config.Config, st
 	cfg.Pool.Size = poolSize
 	cfg.Network.Enabled = false
 	cfg.Auth.APIKeysFile = keysFile
+	// Tests that restart a daemon choose their mode; the rest must leave no
+	// VMs behind for the next test.
+	cfg.Shutdown.Mode = config.ShutdownDestroy
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +284,7 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	defer cancel()
 	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 1)
 	cfg = withNetwork(t, cfg)
+	cfg.Shutdown.Mode = config.ShutdownCheckpoint
 	c, _, stop, _ := runDaemon(t, ctx, cfg, token)
 
 	live, err := c.Create(ctx, &api.CreateSandboxRequest{Env: map[string]string{"KEEP": "yes"}})
@@ -381,6 +389,205 @@ func TestRestartKeepsSandboxes(t *testing.T) {
 	// The checkpoints were consumed.
 	if entries, _ := os.ReadDir(filepath.Join(cfg.DataDir, "checkpoints")); len(entries) != 0 {
 		t.Errorf("checkpoints left: %v", entries)
+	}
+}
+
+// acdProcess runs bin/acd as a child process, so a test can kill it the way
+// a crash or `systemctl restart` would.
+type acdProcess struct {
+	cmd  *exec.Cmd
+	addr string
+	done chan struct{}
+}
+
+// startACD writes cfg to a file and starts bin/acd on a free port, waiting
+// for /healthz.
+func startACD(t *testing.T, ctx context.Context, cfg config.Config) *acdProcess {
+	t.Helper()
+	bin := filepath.Join(testenv.RepoRoot(), "bin", "acd")
+	if _, err := os.Stat(bin); err != nil {
+		t.Skipf("bin/acd missing (make build-go): %v", err)
+	}
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Listen = ln.Addr().String()
+	cfg.MetricsListen = ""
+	_ = ln.Close()
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "acd.yaml")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &acdProcess{addr: cfg.Listen, done: make(chan struct{})}
+	p.cmd = exec.Command(bin, "-config", path) //nolint:noctx // killed explicitly by the test
+	p.cmd.Stdout, p.cmd.Stderr = os.Stderr, os.Stderr
+	if err := p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = p.cmd.Wait(); close(p.done) }()
+	t.Cleanup(func() { p.kill(t, syscall.SIGTERM) })
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+p.addr+"/healthz", nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return p
+			}
+		}
+		select {
+		case <-p.done:
+			t.Fatal("acd exited during startup")
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("acd did not start")
+		}
+	}
+}
+
+// kill sends sig and waits for the process to exit.
+func (p *acdProcess) kill(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	_ = p.cmd.Process.Signal(sig)
+	select {
+	case <-p.done:
+	case <-time.After(3 * time.Minute):
+		_ = p.cmd.Process.Kill()
+		<-p.done
+		t.Errorf("acd did not exit on %v", sig)
+	}
+}
+
+// TestAdoptAfterCrash runs acd as a process,
+// restarts it with SIGTERM and then kills it with SIGKILL, and checks that
+// its sandboxes never stop: a background counter in the guest keeps counting
+// through both, files and memory are intact, egress and the deny rules hold,
+// and the restarted acd serves the same ids with their state and activity.
+func TestAdoptAfterCrash(t *testing.T) {
+	ci := testenv.CI(t)
+	rootfs := filepath.Join(t.TempDir(), "rootfs.ext4")
+	testenv.Rootfs(t, ci, rootfs, map[string]testenv.File{
+		"/usr/local/bin/agentd": {Data: agentd(t), Mode: 0o755},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 1)
+	cfg = withNetwork(t, cfg)
+	cfg.Shutdown.Mode = config.ShutdownAuto
+	// The final cleanup destroys whatever is left.
+	t.Cleanup(func() {
+		cfg.Shutdown.Mode = config.ShutdownDestroy
+		p := startACD(t, context.WithoutCancel(ctx), cfg)
+		p.kill(t, syscall.SIGTERM)
+	})
+
+	p := startACD(t, ctx, cfg)
+	c := client.New("http://"+p.addr, token, nil)
+	live, err := c.Create(ctx, &api.CreateSandboxRequest{Env: map[string]string{"KEEP": "yes"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "mkdir -p /dev/shm/k && echo in-memory > /dev/shm/k/v && echo on-disk > /root/f && " +
+		"setsid sh -c 'i=0; while :; do i=$((i+1)); echo $i > /tmp/count; sleep 0.1; done' >/dev/null 2>&1 < /dev/null &"})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("start counter = %+v, %v", res, err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	paused, err := c.Create(ctx, &api.CreateSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Pause(ctx, paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int64 {
+		t.Helper()
+		res, err := c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "cat /tmp/count"})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("read counter = %+v, %v", res, err)
+		}
+		return atoi(t, strings.TrimSpace(res.Stdout))
+	}
+	time.Sleep(500 * time.Millisecond)
+	evs, err := c.Events(ctx, live.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := evs.Next
+
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		before := count()
+		start := time.Now()
+		p.kill(t, sig)
+		// The guest keeps counting while no acd is running. 0.1 s per tick,
+		// so over a second without acd the counter must move by several.
+		time.Sleep(time.Second)
+		p = startACD(t, ctx, cfg)
+		c = client.New("http://"+p.addr, token, nil)
+		t.Logf("%v: acd back after %v", sig, time.Since(start))
+		after := count()
+		if elapsed := time.Since(start).Seconds(); float64(after-before) < elapsed*10*0.8 {
+			t.Errorf("%v: counter %d -> %d over %.1fs: the guest stopped or paused", sig, before, after, elapsed)
+		}
+		list, err := c.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		states := map[string]sandbox.State{}
+		for _, info := range list {
+			states[info.ID] = info.State
+		}
+		if states[live.ID] != sandbox.StateRunning || states[paused.ID] != sandbox.StatePaused || len(states) != 2 {
+			t.Fatalf("%v: after restart: %v", sig, states)
+		}
+		res, err := c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "hostname; echo $KEEP; cat /dev/shm/k/v /root/f; " +
+			"curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://example.com/"})
+		want := live.ID + "\nyes\nin-memory\non-disk\n200"
+		if err != nil || res.Stdout != want {
+			t.Fatalf("%v: guest = %q, %v; want %q", sig, res.Stdout, err, want)
+		}
+		res, err = c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "timeout 3 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'"})
+		if err != nil || res.ExitCode == 0 {
+			t.Errorf("%v: metadata address reachable after adoption: %+v, %v", sig, res, err)
+		}
+		more, err := c.Events(ctx, live.ID, cursor, 0)
+		if err != nil || len(more.Events) == 0 {
+			t.Fatalf("%v: events = %+v, %v", sig, more, err)
+		}
+		adopted := false
+		for _, e := range more.Events {
+			adopted = adopted || e.Reason == sandbox.ReasonAdopted
+		}
+		if !adopted {
+			t.Errorf("%v: no %q event after the restart", sig, sandbox.ReasonAdopted)
+		}
+		cursor = more.Next
+	}
+	// The paused one still works and nothing was left behind.
+	if res, err := c.Exec(ctx, paused.ID, &sandbox.ExecRequest{Argv: []string{"true"}}); err != nil || res.ExitCode != 0 {
+		t.Fatalf("paused sandbox after restarts = %+v, %v", res, err)
+	}
+	vms, _ := os.ReadDir(filepath.Join(cgroupRoot, cfg.Firecracker.CgroupParent))
+	n := 0
+	for _, e := range vms {
+		if e.IsDir() {
+			n++
+		}
+	}
+	// Two sandboxes plus the warm pool of one.
+	if n > 3 {
+		t.Errorf("%d vm cgroups after two restarts, want at most 3: leftover vms", n)
 	}
 }
 

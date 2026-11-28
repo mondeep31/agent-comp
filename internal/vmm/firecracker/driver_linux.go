@@ -34,6 +34,8 @@ const (
 	chrootVsock    = "/v.sock"
 	guestCID       = 3
 	cgroupRoot     = "/sys/fs/cgroup"
+	// maxSocketPath is the longest unix socket path the kernel accepts.
+	maxSocketPath = 107
 	// memoryOverheadMiB covers the VMM process itself on top of guest RAM.
 	memoryOverheadMiB = 96
 )
@@ -60,7 +62,11 @@ type Options struct {
 	MemoryMaxMiB int
 	CPUWeight    int
 	ConsoleBytes int
-	Logger       *slog.Logger
+	// Adopt keeps the VMs a previous process left running so they can be
+	// taken over with Adopt; the rest are killed. Without it every leftover
+	// VM is killed at startup.
+	Adopt  bool
+	Logger *slog.Logger
 }
 
 // Driver runs Firecracker VMs under jailer.
@@ -69,6 +75,9 @@ type Driver struct {
 	log   *slog.Logger
 	mu    sync.Mutex
 	slots []bool
+	// adoptable holds VMs left by a previous process, verified and waiting
+	// to be adopted or released.
+	adoptable map[string]*jailedVM
 }
 
 var _ vmm.Driver = (*Driver)(nil)
@@ -98,22 +107,128 @@ func New(opts Options) (*Driver, error) {
 	if err := os.MkdirAll(opts.ChrootBase, 0o750); err != nil {
 		return nil, err
 	}
-	d := &Driver{opts: opts, log: opts.Logger, slots: make([]bool, opts.MaxVMs)}
+	d := &Driver{opts: opts, log: opts.Logger, slots: make([]bool, opts.MaxVMs), adoptable: map[string]*jailedVM{}}
+	if opts.Adopt {
+		d.findAdoptable()
+	}
 	d.cleanupStale()
 	return d, nil
 }
 
-// cleanupStale kills the VMs a previous process left and removes their jails
-// and cgroups. They do not die with that process: Pdeathsig is cleared when
-// jailer drops to the VM's uid, so after a crash the VMMs keep running,
-// holding memory, until something kills them. Every VM lives in its own
-// cgroup under CgroupParent, so cgroup.kill reaches all of them, including
-// ones whose jail is already gone.
+// findAdoptable collects the VMs a previous process left running whose
+// record still matches a live VMM in the VM's own cgroup and uid.
+func (d *Driver) findAdoptable() {
+	jails := filepath.Join(d.opts.ChrootBase, filepath.Base(d.opts.FirecrackerBin))
+	entries, _ := os.ReadDir(jails)
+	for _, e := range entries {
+		id := e.Name()
+		if !idPattern.MatchString(id) {
+			continue
+		}
+		m, err := d.reattach(id)
+		if err != nil {
+			d.log.Warn("not adopting leftover vm", "id", id, "err", err)
+			continue
+		}
+		d.adoptable[id] = m
+	}
+}
+
+// reattach rebuilds a jailedVM for a running VMM from its record.
+func (d *Driver) reattach(id string) (*jailedVM, error) {
+	jailDir := d.jailDir(id)
+	rec, err := readRecord(filepath.Join(jailDir, vmRecordFile))
+	if err != nil {
+		return nil, err
+	}
+	if rec.ID != id || rec.Slot < 0 || rec.Slot >= len(d.slots) {
+		return nil, fmt.Errorf("record names %q in slot %d", rec.ID, rec.Slot)
+	}
+	cgroup := filepath.Join(cgroupRoot, d.opts.CgroupParent, id)
+	if err := rec.verify(d.opts.UIDBase+rec.Slot, cgroup); err != nil {
+		return nil, err
+	}
+	proc, err := openProcess(rec.PID)
+	if err != nil {
+		return nil, err
+	}
+	// The pid may have exited and been reused between the check and the
+	// pidfd; check again now that the pidfd pins it.
+	if err := rec.verify(d.opts.UIDBase+rec.Slot, cgroup); err != nil {
+		proc.close()
+		return nil, err
+	}
+	d.mu.Lock()
+	if d.slots[rec.Slot] {
+		d.mu.Unlock()
+		proc.close()
+		return nil, fmt.Errorf("slot %d is taken twice", rec.Slot)
+	}
+	d.slots[rec.Slot] = true
+	d.mu.Unlock()
+	root := filepath.Join(jailDir, "root")
+	return &jailedVM{
+		id: id, driver: d, slot: rec.Slot, jailDir: jailDir, root: root, cgroup: cgroup,
+		proc: proc, record: rec, api: newAPIClient(filepath.Join(root, chrootAPISock)),
+	}, nil
+}
+
+// Adoptable lists the leftover VMs that can be adopted, with the pid that
+// holds each one's network namespace.
+func (d *Driver) Adoptable() []vmm.Adoptable {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]vmm.Adoptable, 0, len(d.adoptable))
+	for id, m := range d.adoptable {
+		out = append(out, vmm.Adoptable{ID: id, PID: m.record.PID, NetNS: m.record.Net})
+	}
+	return out
+}
+
+// Adopt takes over a leftover VM. It reports whether the VM is paused.
+func (d *Driver) Adopt(ctx context.Context, id string) (vmm.VM, bool, error) {
+	d.mu.Lock()
+	m := d.adoptable[id]
+	delete(d.adoptable, id)
+	d.mu.Unlock()
+	if m == nil {
+		return nil, false, fmt.Errorf("firecracker: no leftover vm %q", id)
+	}
+	paused, err := m.api.paused(ctx)
+	if err != nil {
+		m.fail(ctx, err)
+		return nil, false, fmt.Errorf("firecracker: adopting %s: %w", id, err)
+	}
+	return m, paused, nil
+}
+
+// ReleaseUnadopted kills the leftover VMs nobody adopted and returns their ids.
+func (d *Driver) ReleaseUnadopted(ctx context.Context) []string {
+	d.mu.Lock()
+	left := d.adoptable
+	d.adoptable = map[string]*jailedVM{}
+	d.mu.Unlock()
+	ids := make([]string, 0, len(left))
+	for id, m := range left {
+		ids = append(ids, id)
+		if err := m.Stop(ctx); err != nil {
+			d.log.Error("stopping unadopted vm", "id", id, "err", err)
+		}
+		d.log.Info("stopped leftover vm nobody adopted", "id", id)
+	}
+	return ids
+}
+
+// cleanupStale kills the VMs a previous process left that are not kept for
+// adoption, and removes their jails and cgroups. VMMs do not die with the
+// process that started them, so they would otherwise run on, holding memory.
+// Every VM lives in its own cgroup under CgroupParent, so cgroup.kill
+// reaches all of them, including ones whose jail is already gone.
 func (d *Driver) cleanupStale() {
 	parent := filepath.Join(cgroupRoot, d.opts.CgroupParent)
 	cgroups, _ := os.ReadDir(parent)
 	for _, e := range cgroups {
-		if !e.IsDir() {
+		if !e.IsDir() || d.adoptable[e.Name()] != nil {
 			continue
 		}
 		dir := filepath.Join(parent, e.Name())
@@ -126,6 +241,9 @@ func (d *Driver) cleanupStale() {
 	jails := filepath.Join(d.opts.ChrootBase, filepath.Base(d.opts.FirecrackerBin))
 	entries, _ := os.ReadDir(jails)
 	for _, e := range entries {
+		if d.adoptable[e.Name()] != nil {
+			continue
+		}
 		if err := os.RemoveAll(filepath.Join(jails, e.Name())); err == nil {
 			d.log.Info("removed stale jail", "id", e.Name())
 		}
@@ -295,13 +413,18 @@ func (d *Driver) launch(
 	if machine.VCPU < 1 || machine.MemoryMiB < 128 {
 		return nil, fmt.Errorf("firecracker: invalid machine %+v", machine)
 	}
+	jailDir := d.jailDir(id)
+	root := filepath.Join(jailDir, "root")
+	// Unix socket paths are limited to 107 bytes; a longer chroot_base makes
+	// every VM fail to start with a timeout, so say why up front.
+	if p := filepath.Join(root, chrootAPISock); len(p) > maxSocketPath {
+		return nil, fmt.Errorf("firecracker: socket path %s is %d bytes, over the %d-byte limit: shorten chroot_base", p, len(p), maxSocketPath)
+	}
 	slot, err := d.allocSlot()
 	if err != nil {
 		return nil, err
 	}
 	uid := d.opts.UIDBase + slot
-	jailDir := d.jailDir(id)
-	root := filepath.Join(jailDir, "root")
 
 	m := &jailedVM{
 		id:      id,
@@ -310,14 +433,18 @@ func (d *Driver) launch(
 		jailDir: jailDir,
 		root:    root,
 		cgroup:  filepath.Join(cgroupRoot, d.opts.CgroupParent, id),
-		console: vmm.NewRing(d.opts.ConsoleBytes),
-		done:    make(chan struct{}),
 	}
 
 	if err := m.prepareRoot(ctx, uid, links, overlay); err != nil {
 		m.cleanupAfterSetupError(err)
 		return nil, err
 	}
+	console, err := os.OpenFile(filepath.Join(jailDir, consoleFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		m.cleanupAfterSetupError(err)
+		return nil, err
+	}
+	defer console.Close()
 
 	args := []string{
 		"--id", id,
@@ -335,27 +462,43 @@ func (d *Driver) launch(
 	if network != nil {
 		args = append(args, "--netns", network.NetNSPath)
 	}
-	args = append(args, "--", "--api-sock", chrootAPISock, "--level", "Warning")
+	// --new-pid-ns: jailer forks the VMM into its own PID namespace, writes
+	// its host pid to firecracker.pid and exits. The VMM is not a child of
+	// this process and outlives it, so a restarted acd can adopt it.
+	args = append(args, "--new-pid-ns", "--", "--api-sock", chrootAPISock, "--level", "Warning")
 
-	// The VMM must outlive the request context, so it is not tied to ctx; Stop owns its lifetime.
-	cmd := exec.Command(d.opts.JailerBin, args...) //nolint:noctx,gosec // binary from operator config, args built here
-	cmd.Stdout = m.console
-	cmd.Stderr = m.console
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	cmd := exec.CommandContext(ctx, d.opts.JailerBin, args...) //nolint:gosec // binary from operator config, args built here
+	// The VMM inherits these: its console goes to a file, not to this process.
+	cmd.Stdout = console
+	cmd.Stderr = console
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Run(); err != nil {
 		m.cleanupAfterSetupError(err)
-		return nil, fmt.Errorf("starting jailer: %w", err)
+		return nil, fmt.Errorf("jailer: %w; console: %s", err, tail(m.Console(), 512))
 	}
-	m.cmd = cmd
-	go func() {
-		_ = cmd.Wait()
-		close(m.done)
-	}()
+	pid, err := readPID(filepath.Join(root, "firecracker.pid"), 5*time.Second)
+	if err == nil {
+		m.proc, err = openProcess(pid)
+	}
+	if err == nil {
+		m.record = vmRecord{ID: id, Slot: slot, PID: pid}
+		if network != nil {
+			m.record.Net = network.NetNSPath
+		}
+		m.record.StartTicks, err = startTicks(pid)
+	}
+	if err == nil {
+		err = writeRecord(filepath.Join(jailDir, vmRecordFile), m.record)
+	}
+	if err != nil {
+		m.fail(ctx, err)
+		return nil, fmt.Errorf("firecracker: %w; console: %s", err, tail(m.Console(), 512))
+	}
 
 	sock := filepath.Join(root, chrootAPISock)
-	if err := waitForSocket(ctx, sock, m.done); err != nil {
+	if err := waitForSocket(ctx, sock, m.proc.done); err != nil {
 		m.fail(ctx, err)
-		return nil, fmt.Errorf("%w; console: %s", err, tail(m.console.Bytes(), 512))
+		return nil, fmt.Errorf("%w; console: %s", err, tail(m.Console(), 512))
 	}
 	m.api = newAPIClient(sock)
 	return m, nil
@@ -429,10 +572,9 @@ type jailedVM struct {
 	jailDir string
 	root    string
 	cgroup  string
-	cmd     *exec.Cmd
+	proc    *process
+	record  vmRecord
 	api     *apiClient
-	console *vmm.Ring
-	done    chan struct{}
 
 	stopOnce sync.Once
 	stopErr  error
@@ -440,13 +582,29 @@ type jailedVM struct {
 
 var _ vmm.VM = (*jailedVM)(nil)
 
-func (m *jailedVM) ID() string            { return m.id }
-func (m *jailedVM) Console() []byte       { return m.console.Bytes() }
-func (m *jailedVM) Done() <-chan struct{} { return m.done }
+// closed is a done channel for a VM whose process was never tracked.
+var closed = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func (m *jailedVM) ID() string { return m.id }
+
+// Console returns the tail of the VM's console log, trimming the file when
+// it has grown past its cap.
+func (m *jailedVM) Console() []byte {
+	path := filepath.Join(m.jailDir, consoleFile)
+	trimConsole(path)
+	return consoleTail(path, int64(m.driver.opts.ConsoleBytes))
+}
+
+func (m *jailedVM) Done() <-chan struct{} {
+	if m.proc == nil {
+		return closed
+	}
+	return m.proc.done
+}
 
 func (m *jailedVM) running() error {
 	select {
-	case <-m.done:
+	case <-m.Done():
 		return vmm.ErrNotRunning
 	default:
 		return nil
@@ -531,7 +689,7 @@ func (m *jailedVM) Stop(ctx context.Context) error {
 // fail tears the VM down after a setup error. Teardown must finish even if the
 // caller's context is already cancelled.
 func (m *jailedVM) fail(ctx context.Context, err error) {
-	m.driver.log.Warn("vm setup failed", "vm", m.id, "err", err, "console", tail(m.console.Bytes(), 512))
+	m.driver.log.Warn("vm setup failed", "vm", m.id, "err", err, "console", tail(m.Console(), 512))
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if stopErr := m.Stop(ctx); stopErr != nil {
@@ -549,13 +707,16 @@ func (m *jailedVM) stop(ctx context.Context) error {
 	if m.api != nil {
 		m.api.close()
 	}
-	if m.cmd != nil && m.cmd.Process != nil {
-		_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+	if m.proc != nil {
+		if err := m.proc.kill(); err != nil {
+			return fmt.Errorf("killing vm %s: %w", m.id, err)
+		}
 		select {
-		case <-m.done:
+		case <-m.proc.done:
 		case <-ctx.Done():
 			return fmt.Errorf("waiting for vm %s to exit: %w", m.id, ctx.Err())
 		}
+		m.proc.close()
 	}
 	return m.cleanup()
 }

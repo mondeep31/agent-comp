@@ -48,6 +48,9 @@ type Options struct {
 	// FirecrackerBin is fingerprinted into saved VMs: they only restore in
 	// the VMM that wrote them. Empty in tests.
 	FirecrackerBin string
+	// StateDir holds a state file per live sandbox, so a new acd process can
+	// adopt sandboxes whose VMs outlived this one. Empty disables.
+	StateDir string
 	// CheckpointDir holds sandboxes saved by Checkpoint across a restart.
 	// Empty disables checkpoints.
 	CheckpointDir string
@@ -94,6 +97,8 @@ type sandbox struct {
 	pauses uint64
 	// saved is set while CheckpointDir holds this sandbox's paused state.
 	saved *savedVM
+	// recordSeq is the last activity sequence number in the state file.
+	recordSeq uint64
 }
 
 // view is the sandbox's Info with its control state and latest activity.
@@ -161,6 +166,11 @@ func New(opts Options) (*Manager, error) {
 	}
 	if err := m.loadSnapshots(); err != nil {
 		return nil, fmt.Errorf("sandbox: loading snapshots: %w", err)
+	}
+	if opts.StateDir != "" {
+		if err := os.MkdirAll(opts.StateDir, 0o700); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
 }
@@ -384,6 +394,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
 	}
 	m.sandboxes[sb.info.ID] = sb
 	m.mu.Unlock()
+	sb.mu.Lock()
+	m.writeRecordLocked(sb)
+	sb.mu.Unlock()
 
 	go m.watch(context.WithoutCancel(ctx), sb)
 	m.log.Info("sandbox created", "id", sb.info.ID, "owner", req.Owner, "key", p.key.String(),
@@ -432,6 +445,7 @@ func (m *Manager) stopLocked(ctx context.Context, sb *sandbox, reason string) {
 	from := sb.info.State
 	sb.info.State = StateStopped
 	sb.info.StopReason = reason
+	m.dropRecordLocked(sb)
 	m.dropCheckpoint(sb)
 	sb.stoppedAt = m.opts.Now()
 	if err := sb.inst.Destroy(ctx); err != nil {
@@ -552,6 +566,7 @@ func (m *Manager) resumeLocked(ctx context.Context, sb *sandbox, reason string) 
 	m.syncClock(ctx, sb)
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: StatePaused, To: StateRunning, Reason: reason})
 	sb.lifecycle(StateRunning, reason)
+	m.writeRecordLocked(sb)
 	return nil
 }
 
@@ -581,6 +596,7 @@ func (m *Manager) pauseLocked(ctx context.Context, sb *sandbox, reason string) e
 	sb.pauses++
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: StateRunning, To: StatePaused, Reason: reason})
 	sb.lifecycle(StatePaused, reason)
+	m.writeRecordLocked(sb)
 	m.scheduleSave(ctx, sb)
 	return nil
 }
@@ -813,6 +829,7 @@ func (m *Manager) Run(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 			m.Reap(ctx)
+			m.flushRecords()
 		}
 	}
 }

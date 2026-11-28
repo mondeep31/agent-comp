@@ -105,14 +105,15 @@ automated test, ⏳ open.
 | CI actions pinned by commit SHA, read-only `GITHUB_TOKEN` by default, no persisted checkout credentials, Dependabot for actions, Go and Cargo | 🔶 | `.github/` |
 | Checkpoints and user snapshots (guest memory and disks) live in root-only 0700 directories under `data_dir`; checkpoints are deleted once restored, and records carry key names, never keys | ✅ | `sandbox.Checkpoint`, `TestCheckpointRestoresSandboxes` |
 | A restored sandbox gets a new network namespace with the same egress policy | ✅ | `TestSandboxEgressPolicy` |
+| Firecracker runs in its own PID namespace (jailer `--new-pid-ns`) and is tracked by pidfd, so signals never reach a reused pid | ✅ | `internal/vmm/firecracker`, `TestAdoptAfterCrash` |
+| A VM is adopted after an acd restart only if its pid, start time, uid and cgroup all match its record; anything else in the VM cgroup tree is killed | ✅ | `TestAdoptAfterCrash`, `TestVMsOfACrashedProcessAreKilled` |
+| An adopted sandbox keeps its namespace and egress policy (checked after SIGTERM and SIGKILL of acd) | ✅ | `TestAdoptAfterCrash` |
 | No self-hosted CI runner: nothing from GitHub can run code on the KVM host; integration tests run over SSH | ✅ | `docs/DEPLOY.md` |
 
 ## Open items
 
 - acd runs as root. Splitting it into an unprivileged API process and a small
   privileged VM helper would shrink the blast radius of an API bug.
-- Firecracker runs in the host PID namespace. jailer's `--new-pid-ns` forks
-  and exits, so the driver would need to track the VMM by pidfd instead.
 - Snapshot clones share the golden VM's guest kernel RNG state until
   `Configure` mixes in fresh entropy, a few milliseconds after resume.
   VMGenID support in the guest kernel would reseed it at resume.
