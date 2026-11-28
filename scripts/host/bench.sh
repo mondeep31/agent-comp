@@ -84,7 +84,11 @@ acd_pid=$!
 stop() {
   kill "$acd_pid" 2>/dev/null || true
   wait "$acd_pid" 2>/dev/null || true
-  rm -rf "$DATA/jailer" "$DATA/data"
+  # Keep the log with the results; remove everything else, including the
+  # instance's nftables table, which acd leaves in place.
+  [ ! -d "$OUT" ] || cp "$DATA/acd.log" "$OUT/acd.log" 2>/dev/null || true
+  nft delete table inet agentcomp_b 2>/dev/null || true
+  rm -rf "$DATA"
 }
 trap stop EXIT
 
