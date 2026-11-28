@@ -26,9 +26,9 @@ make audit
 
 ## CI and releases
 
-The workflows in `.github/workflows` (CI, KVM integration, release and documentation) have been commented out since 16 November 2026, so nothing runs on push: run `make remote-lint remote-test` and `make remote-integration` yourself. Restored, they would run language checks, builds, protobuf checks and dependency audits on GitHub-hosted runners, integration tests on a self-hosted KVM runner, and release artifacts on version tags.
+The workflows in `.github/workflows` (CI, release and documentation) have been commented out since 16 November 2026, so nothing runs on push: run `make remote-lint remote-test` and `make remote-integration` yourself. Restored, they would run language checks, builds, protobuf checks and dependency audits on GitHub-hosted runners, and release artifacts on version tags.
 
-The integration runner has privileged access to its host. The repository is public, so before restoring `integration.yml`, require approval for workflows from outside contributors, or keep that runner unregistered.
+There is no self-hosted runner, on purpose: integration tests need KVM and privileged access to the host, so they run there over SSH (`make remote-integration`), never from GitHub.
 
 ## Shared project memory
 

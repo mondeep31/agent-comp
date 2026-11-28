@@ -100,7 +100,7 @@ automated test, ⏳ open.
 | Package manifest recorded per image build | 🔶 | `base.manifest` |
 | Dependency vulnerability and license checks (`make audit`) on every push and weekly | ✅ | `.github/workflows/ci.yml` |
 | CI actions pinned by commit SHA, read-only `GITHUB_TOKEN` by default, no persisted checkout credentials, Dependabot for actions, Go and Cargo | 🔶 | `.github/` |
-| The self-hosted KVM runner (root via sudo) only runs commits on main and manual dispatches, never pull requests | 🔶 | `.github/workflows/integration.yml`, `scripts/host/install-runner.sh` |
+| No self-hosted CI runner: nothing from GitHub can run code on the KVM host; integration tests run over SSH | ✅ | `docs/DEPLOY.md` |
 
 ## Open items
 
