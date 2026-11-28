@@ -103,6 +103,7 @@ network, `-race`) and `make test-rust-x11`.
 | dev-nested-comp-agents | Screenshot over the API, PNG 1280x800 (~30 KB) | 97-800 ms |
 | dev-nested-comp-agents | `left_click`, `key`, `scroll`, `cursor_position` | 6-28 ms |
 | dev-nested-comp-agents | `type` of 13 characters with Unicode (ö, €) | 94-137 ms |
+| dev-nested-comp-agents | Keystroke to pixels in Chromium's address bar, deployed acd, first / later keystrokes | ~0.5 s / 130-180 ms |
 | dev-nested-comp-agents | Screenshot of a paused desktop (auto-resume included) | 75 ms |
 | dev-nested-comp-agents | Fork a desktop from a user snapshot | 578 ms |
 | dev-nested-comp-agents | Host memory per desktop, idle in the pool (private / RSS) | ~26 / ~125 MiB |
@@ -117,6 +118,10 @@ Takeaways:
 - Screenshot latency is dominated by nested-virtualization page faults and
   vsock round trips, not encoding: the same capture under Xvfb on the host
   takes a few ms. JPEG is the better default for agents.
+- A fresh Chromium takes 1-2 s to show its first keystrokes. The image's
+  ready probe now types into the address bar once before the golden
+  snapshot and pool prewarm moves the pointer and taps Shift, which brings
+  the first keystroke down to about 0.5 s.
 - Warm creates are slower than headless ones (108-145 ms vs 22-35 ms)
   because acquiring a desktop also resumes Chromium's threads. Creates that
   land while the pool restores replacements wait for CPU on the 4 vCPU host.
