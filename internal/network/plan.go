@@ -33,8 +33,13 @@ import (
 )
 
 const (
-	TapName    = "tap0"
-	GuestMAC   = "06:00:ac:10:00:02"
+	TapName  = "tap0"
+	GuestMAC = "06:00:ac:10:00:02"
+	// GatewayMAC is fixed like every other guest-visible detail: a guest
+	// restored from a snapshot keeps the gateway's MAC in its neighbour
+	// cache, and a fresh random one would drop its traffic until ARP
+	// re-probes, about 30 s later.
+	GatewayMAC = "06:00:ac:10:00:01"
 	GuestCIDR  = "172.16.0.2/30"
 	GatewayIP  = "172.16.0.1"
 	nsIfPrefix = "acp"

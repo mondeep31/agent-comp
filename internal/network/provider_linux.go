@@ -79,6 +79,7 @@ func (p *Provider) Attach(ctx context.Context, id string) (_ *vmm.Network, err e
 	inside := strings.Join([]string{
 		"link set lo up",
 		"tuntap add dev " + TapName + " mode tap",
+		"link set " + TapName + " address " + GatewayMAC,
 		"addr add " + GatewayIP + "/30 dev " + TapName,
 		"link set " + TapName + " up",
 		fmt.Sprintf("addr add %s/30 dev %s", l.nsIP, l.nsIf),
