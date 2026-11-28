@@ -11,7 +11,7 @@ Since then:
 - **Watching agents** shipped in three stages: `acctl ui` with live screens (screenshots that never wake a paused sandbox), a per-sandbox activity log with a streaming events API and timeline, and a live VNC view with human takeover that locks out agent input. See [Watching agents](ui.html).
 - **A stable endpoint** is live at `https://agents.tryfleet.app`, through a named Cloudflare tunnel with a root-only token. The long smoke test passes through it: auth, create, WebSocket exec, egress denial, `pip install`, uploads, a silent 130-second command and MCP. Metrics stay private.
 
-The development service runs with the Ubuntu 24.04 base image, networking enabled, and a pool of four. Lint, unit tests and KVM integration tests (including a real live-view session) pass on the development host, where they run over SSH; there is no self-hosted CI runner. The GitHub Actions workflows have been commented out since 16 November, so CI does not run on push and the documentation site is not republished automatically. The existing implementation-plan checkboxes are historical and do not reflect the completed state.
+The development service runs with the Ubuntu 24.04 base image, networking enabled, and a pool of four. Lint, unit tests and KVM integration tests (including a real live-view session) pass on the development host, where they run over SSH; there is no self-hosted CI runner. GitHub Actions runs CI and publishes this site again, on GitHub's free standard runners. The project is licensed Apache-2.0. The existing implementation-plan checkboxes are historical and do not reflect the completed state.
 
 ## 1. Issue credentials per agent
 

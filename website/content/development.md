@@ -26,7 +26,7 @@ make audit
 
 ## CI and releases
 
-The workflows in `.github/workflows` (CI, release and documentation) have been commented out since 16 November 2026, so nothing runs on push: run `make remote-lint remote-test` and `make remote-integration` yourself. Restored, they would run language checks, builds, protobuf checks and dependency audits on GitHub-hosted runners, and release artifacts on version tags.
+GitHub Actions runs on GitHub's standard hosted runners, which are free for public repositories: `ci.yml` (Go and Rust lint, tests and builds, protobuf checks, and dependency audits, on every push, pull request and weekly), `docs.yml` (publishes this site on documentation changes) and `release.yml` (binaries and checksums on `v*` tags). KVM integration tests are not part of CI: run `make remote-integration` on the host.
 
 There is no self-hosted runner, on purpose: integration tests need KVM and privileged access to the host, so they run there over SSH (`make remote-integration`), never from GitHub.
 

@@ -135,7 +135,7 @@ or connect an MCP client to `https://computers.example.com/v1/mcp` (see
 | `ci.yml` | GitHub-hosted | push to main, PRs, weekly, manual | `make lint-go test-go build-go`, `lint-rust test-rust build-agentd`, `lint-proto`, `audit` |
 | `release.yml` | GitHub-hosted | `v*` tags | `make build`, tarball with binaries, `deploy/` and `images/`, SHA-256, GitHub release |
 
-These workflows are commented out at the moment, so nothing runs on push.
+They run on GitHub's standard hosted runners, which cost nothing for a public repository. `docs.yml` publishes the documentation site.
 
 There is no self-hosted runner. KVM integration tests need real KVM, so run
 them on the host over SSH, from a checkout there:
