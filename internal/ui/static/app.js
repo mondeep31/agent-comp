@@ -48,6 +48,37 @@ async function api(path, opts = {}) {
   return r;
 }
 
+async function postJSON(path, body) {
+  return api(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+// confirmButton needs a second click within 3 s, instead of a dialog.
+function confirmButton(label, confirmLabel, onConfirm) {
+  const btn = el("button", { type: "button", class: "btn" }, label);
+  let armed = null;
+  btn.addEventListener("click", async () => {
+    if (!armed) {
+      btn.textContent = confirmLabel;
+      btn.classList.add("danger");
+      armed = setTimeout(() => {
+        armed = null;
+        btn.textContent = label;
+        btn.classList.remove("danger");
+      }, 3000);
+      return;
+    }
+    clearTimeout(armed);
+    armed = null;
+    btn.disabled = true;
+    try { await onConfirm(); } finally { btn.disabled = false; btn.textContent = label; btn.classList.remove("danger"); }
+  });
+  return btn;
+}
+
 function ago(iso) {
   const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return `${Math.max(s, 0)}s ago`;
@@ -188,8 +219,26 @@ function showGrid() {
   $view.replaceChildren();
   const grid = el("div", { class: "grid" });
   const empty = el("p", { class: "empty", hidden: "" },
-    "No sandboxes for this key. Create one with ", el("code", {}, "acctl create -image desktop"), ".");
-  $view.append(empty, grid);
+    "No computers yet. Create one above: a desktop has a screen and a browser, a headless one is a plain Linux shell.");
+  const newDesktop = el("button", { type: "button", class: "btn on" }, "New desktop computer");
+  const newHeadless = el("button", { type: "button", class: "btn" }, "New headless computer");
+  const createState = el("span", { class: "live-state" });
+  async function create(image) {
+    newDesktop.disabled = newHeadless.disabled = true;
+    createState.textContent = `Creating a ${image} computer…`;
+    try {
+      const r = await postJSON("/sandboxes", { image });
+      const sb = await r.json();
+      location.hash = `#/sb/${sb.id}`;
+    } catch (e) {
+      createState.textContent = `Could not create: ${e.message}`;
+    } finally {
+      newDesktop.disabled = newHeadless.disabled = false;
+    }
+  }
+  newDesktop.addEventListener("click", () => create("desktop"));
+  newHeadless.addEventListener("click", () => create("base"));
+  $view.append(el("div", { class: "toolbar spaced" }, newDesktop, newHeadless, createState), empty, grid);
 
   const cards = new Map(); // id -> { node, feed, update }
   let timer = null;
@@ -280,7 +329,44 @@ function showDetail(id) {
   const note = el("span", { class: "overlay", hidden: "" });
   const screen = el("div", { class: "screen" });
   const dl = el("dl");
-  const info = el("section", { class: "panel" }, el("h2", {}, "Sandbox"), dl);
+  const del = confirmButton("Delete computer", "Click again to delete", async () => {
+    try {
+      await api(`/sandboxes/${encodeURIComponent(id)}`, { method: "DELETE" });
+      location.hash = "#/";
+    } catch (e) {
+      setStatus(`delete failed: ${e.message}`, true);
+    }
+  });
+  const info = el("section", { class: "panel" }, el("h2", {}, "Sandbox"), dl, el("div", { class: "toolbar spaced-top" }, del));
+
+  const cmd = el("input", { type: "text", class: "cmd", placeholder: "Run a command, e.g. uname -a && python3 --version", "aria-label": "Command" });
+  const runBtn = el("button", { type: "submit", class: "btn" }, "Run");
+  const out = el("pre", { class: "out", hidden: "" });
+  const form = el("form", { class: "cmdline" }, cmd, runBtn);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const command = cmd.value.trim();
+    if (!command) return;
+    runBtn.disabled = true;
+    out.hidden = false;
+    out.className = "out";
+    out.textContent = `$ ${command}\n…`;
+    try {
+      const r = await postJSON(`/sandboxes/${encodeURIComponent(id)}/exec`, { command, timeout_seconds: 90 });
+      const res = await r.json();
+      let text = `$ ${command}\n${res.stdout}${res.stderr}`;
+      if (res.stdout_truncated || res.stderr_truncated) text += "\n(output truncated)";
+      text += `\n[exit ${res.timed_out ? "timed out" : res.exit_code} · ${fmtMs(res.duration_ms)}]`;
+      out.textContent = text;
+      out.classList.toggle("bad", res.exit_code !== 0);
+    } catch (e) {
+      out.textContent = `$ ${command}\nerror: ${e.message}`;
+      out.classList.add("bad");
+    } finally {
+      runBtn.disabled = false;
+    }
+  });
+  const terminal = el("section", { class: "panel" }, el("h2", {}, "Command"), form, out);
   const marker = el("div", { class: "marker", hidden: "" });
   const stage = el("div", { class: "stage" }, img, marker);
   const timeline = new Timeline(id, (e) => showMarker(e));
@@ -296,7 +382,7 @@ function showDetail(id) {
   screen.append(liveBox);
   $view.replaceChildren(el("div", { class: "detail" },
     el("div", { class: "main" }, toolbar, banner, screen),
-    el("div", { class: "side" }, info, activity)));
+    el("div", { class: "side" }, info, terminal, activity)));
 
   let feed = null;
   let timer = null;

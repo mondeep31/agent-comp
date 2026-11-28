@@ -12,6 +12,8 @@ acctl prints a one-time link and opens it in your browser. Use `-no-open` to onl
 
 ## What you see
 
+- **Test console:** **New desktop computer** and **New headless computer** create one and open it. In a computer's page, the **Command** box runs a shell command and shows its output and exit code, and **Delete computer** (click twice) removes it. That covers a full check of the platform without the CLI.
+
 - **Grid:** every sandbox for your key, newest first. A sandbox with a screen (the `desktop` image) shows a thumbnail that refreshes about once a second. A headless sandbox shows its state, shape and expiry.
 - **Detail:** click a card for a larger screen, refreshed about twice a second, plus the sandbox's state, shape, timestamps and metadata.
 - **Activity:** the detail view streams what the agent does, newest first: each command with its exit code and duration, files read and written, every click, keypress and typed text, and pauses and resumes. When the agent clicks, a marker flashes on the screen where it clicked. Click a past screen action to see where it happened. Each grid card shows the latest event.

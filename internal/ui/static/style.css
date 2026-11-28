@@ -194,3 +194,28 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .live { position: absolute; inset: 0; }
 .live > div { background: #111 !important; }
 .state-control { color: var(--bad); }
+
+.toolbar.spaced { margin-bottom: 16px; }
+.toolbar.spaced-top { margin-top: 10px; }
+.cmdline { display: flex; gap: 6px; }
+.cmd {
+  flex: 1; min-width: 0;
+  font: 12.5px ui-monospace, monospace;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+.cmd:focus-visible { outline: none; border-color: var(--accent); }
+.out {
+  margin: 8px 0 0;
+  max-height: 220px; overflow: auto;
+  font: 12px/1.4 ui-monospace, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+.out.bad { border-color: var(--bad); }
