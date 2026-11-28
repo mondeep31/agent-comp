@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.2.1 (2026-11-29)
+
+- **Fixed:** with the v0.2.0 systemd unit, acd could not take over its sandboxes' network namespaces after a restart (re-pinning a namespace reads `/proc/PID/ns/net` of the VMM, which runs as its own uid and needs `CAP_SYS_PTRACE`), so a restart stopped them instead of adopting them. The unit now grants it; acd never attaches to processes. The KVM tests run as root without the unit's limits, which is why they passed; the live server caught it. Reinstall the unit (`deploy/install.sh`).
+
 ## v0.2.0 (2026-11-29)
 
 - **Added:** sandboxes keep running when acd restarts or crashes. Firecracker now runs in its own PID namespace, detached from acd and tracked by pidfd, and acd keeps a state file per sandbox; the next acd adopts every VM that is still running (after checking its pid, start time, uid and cgroup), with its network namespace, under the same id and state. Nothing in the guest pauses and its connections stay open. `shutdown.mode: auto` (the new default) does this on a restart and saves sandboxes to disk when the host is shutting down; `detach`, `checkpoint` and `destroy` force one behaviour.
