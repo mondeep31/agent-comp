@@ -20,6 +20,7 @@ import (
 	"github.com/mondeep31/agent-comp/internal/network"
 	"github.com/mondeep31/agent-comp/internal/pool"
 	"github.com/mondeep31/agent-comp/internal/testenv"
+	"github.com/mondeep31/agent-comp/internal/vmm"
 	"github.com/mondeep31/agent-comp/internal/vmm/firecracker"
 )
 
@@ -182,6 +183,52 @@ func TestSandboxEgressPolicy(t *testing.T) {
 			}
 		})
 	}
+
+	// A sandbox checkpointed across an acd restart comes back under the same
+	// id in a new namespace, which must carry the same policy.
+	t.Run("policy holds after checkpoint restore", func(t *testing.T) {
+		if err := a.VM.Pause(ctx); err != nil {
+			t.Fatal(err)
+		}
+		saved := filepath.Join(dir, "checkpoint")
+		if err := os.MkdirAll(saved, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		snap := &golden.Snapshot{
+			Key:     key,
+			Files:   vmm.SnapshotFiles{State: filepath.Join(saved, "vm.snap"), Memory: filepath.Join(saved, "vm.mem")},
+			Overlay: filepath.Join(saved, "overlay.ext4"),
+			Rootfs:  rootfs,
+		}
+		if err := a.VM.Snapshot(ctx, snap.Files); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(a.VM.OverlayPath(), snap.Overlay); err != nil {
+			t.Fatal(err)
+		}
+		id := a.ID
+		if err := a.Destroy(ctx); err != nil {
+			t.Fatal(err)
+		}
+		a, err = p.RestoreAs(ctx, id, snap, pool.RestoreOptions{Resume: true, TakeOverlay: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Guest.WaitReady(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := sh(ctx, t, a, "curl -sS -o /dev/null --max-time 10 https://example.com/"); code != 0 {
+			t.Errorf("egress after restore failed: %q", out)
+			diagnose(ctx, t, a)
+		}
+		for name, target := range blocked {
+			host, port, _ := strings.Cut(target, ":")
+			script := "timeout 3 bash -c 'exec 3<>/dev/tcp/" + host + "/" + port + "' 2>&1"
+			if code, out := sh(ctx, t, a, script); code == 0 {
+				t.Errorf("after restore, connected to %s (%s): %q", name, target, out)
+			}
+		}
+	})
 
 	for _, inst := range []*pool.Instance{a, b} {
 		if err := inst.Destroy(ctx); err != nil {

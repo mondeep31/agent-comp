@@ -10,9 +10,11 @@ ExecStart=/usr/local/bin/acd -config /etc/agent-comp/acd.yaml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2s
-# acd stops its VMs on SIGTERM; anything left after the timeout is killed.
+# On SIGTERM acd checkpoints its sandboxes to disk (shutdown.mode) or stops
+# them; anything left after the timeout is killed. Keep this above
+# shutdown.timeout in acd.yaml.
 KillMode=mixed
-TimeoutStopSec=45s
+TimeoutStopSec=150s
 LimitNOFILE=1048576
 TasksMax=infinity
 

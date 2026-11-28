@@ -127,8 +127,6 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	if err != nil {
 		return nil, err
 	}
-	vms.Start(ctx)
-
 	d.manager, err = sandbox.New(sandbox.Options{
 		Source:         vms,
 		Images:         specs,
@@ -138,19 +136,27 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		Activity:       cfg.Activity,
 		SnapshotDir:    filepath.Join(cfg.DataDir, "snapshots"),
 		FirecrackerBin: fc.Binary,
-		Logger:         log,
-		Events:         d.metrics.SandboxEvent,
+		// Restored in either mode, so switching to destroy still brings
+		// back what the last run saved.
+		CheckpointDir:         filepath.Join(cfg.DataDir, "checkpoints"),
+		CheckpointConcurrency: cfg.Shutdown.Concurrency,
+		Logger:                log,
+		Events:                d.metrics.SandboxEvent,
 	})
 	if err != nil {
 		_ = vms.Close(ctx)
 		return nil, err
 	}
+	// Before the pool fills, so restored sandboxes get memory first.
+	d.manager.RestoreCheckpoints(ctx)
+	vms.Start(ctx)
 	d.metrics.Watch(d.manager.Stats, vms.Stats)
 	go d.manager.Run(ctx, reapInterval)
-	d.closers = []func(context.Context) error{
-		func(ctx context.Context) error { d.manager.Close(ctx); return nil },
-		vms.Close,
+	closeManager := func(ctx context.Context) error { d.manager.Close(ctx); return nil }
+	if cfg.Shutdown.Mode == config.ShutdownCheckpoint {
+		closeManager = d.manager.Checkpoint
 	}
+	d.closers = []func(context.Context) error{closeManager, vms.Close}
 	newAPI(d)
 	log.Info("acd ready", "images", len(images), "warm", cfg.TotalPoolSize(), "network", cfg.Network.Enabled, "keys", keys.Len())
 	return d, nil

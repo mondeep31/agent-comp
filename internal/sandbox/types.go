@@ -141,4 +141,5 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 type VMSource interface {
 	Acquire(ctx context.Context, key golden.Key) (*pool.Instance, error)
 	Restore(ctx context.Context, snap *golden.Snapshot) (*pool.Instance, error)
+	RestoreAs(ctx context.Context, id string, snap *golden.Snapshot, opts pool.RestoreOptions) (*pool.Instance, error)
 }

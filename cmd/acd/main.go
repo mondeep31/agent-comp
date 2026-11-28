@@ -57,7 +57,7 @@ func run() error {
 		return err
 	}
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		closeCtx, cancel := context.WithTimeout(context.Background(), cfg.Shutdown.Timeout)
 		defer cancel()
 		if err := d.Close(closeCtx); err != nil {
 			logger.Error("shutdown", "err", err)

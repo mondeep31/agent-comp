@@ -1,0 +1,264 @@
+package sandbox_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/guest/guesttest"
+	"github.com/mondeep31/agent-comp/internal/sandbox"
+)
+
+func checkpointFixture(t *testing.T, tweak func(*sandbox.Options)) *fixture {
+	t.Helper()
+	return newFixture(t, func(o *sandbox.Options) {
+		o.CheckpointDir = filepath.Join(filepath.Dir(o.SnapshotDir), "checkpoints")
+		o.CheckpointConcurrency = 2
+		o.FreeBytes = func(string) (uint64, error) { return 1 << 40, nil }
+		if tweak != nil {
+			tweak(o)
+		}
+	})
+}
+
+// checkpointRestart checkpoints, then starts a new manager and restores.
+func (f *fixture) checkpointRestart(t *testing.T) (restored int, checkpointErr error) {
+	t.Helper()
+	f.restart(t, func(m *sandbox.Manager) { checkpointErr = m.Checkpoint(t.Context()) })
+	return f.m.RestoreCheckpoints(t.Context()), checkpointErr
+}
+
+func vmByID(t *testing.T, src *guesttest.Source, id string) *guesttest.VM {
+	t.Helper()
+	var last *guesttest.VM
+	for _, vm := range src.VMs() {
+		if vm.ID() == id {
+			last = vm
+		}
+	}
+	if last == nil {
+		t.Fatalf("no vm %s", id)
+	}
+	return last
+}
+
+func TestCheckpointRestoresSandboxes(t *testing.T) {
+	f := checkpointFixture(t, nil)
+	run1, err := f.m.Create(t.Context(), sandbox.CreateRequest{
+		Owner: "alice", Env: map[string]string{"FOO": "bar"}, Metadata: map[string]string{"task": "t1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.m, "alice", run1.ID, "/work/state", "v1")
+	paused, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "bob", paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmByID(t, f.src, stopped.ID).Crash()
+	waitState(t, f.m, "alice", stopped.ID, sandbox.StateStopped)
+	_, lastSeq, _, err := f.m.Events("alice", run1.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.m.Get("alice", run1.ID)
+	eventsBefore := len(f.Events())
+
+	f.clock.Advance(time.Minute)
+	n, cerr := f.checkpointRestart(t)
+	if cerr != nil || n != 2 {
+		t.Fatalf("checkpoint err = %v, restored = %d, want 2", cerr, n)
+	}
+	// Checkpointing is not a stop: no stop events, and the old VMs are gone.
+	for _, e := range f.Events()[eventsBefore:] {
+		if e.To == sandbox.StateStopped {
+			t.Errorf("unexpected stop event %+v", e)
+		}
+	}
+
+	got, err := f.m.Get("alice", run1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != sandbox.StateRunning || got.Owner != "alice" || got.Metadata["task"] != "t1" ||
+		!got.CreatedAt.Equal(before.CreatedAt) || !got.ExpiresAt.Equal(before.ExpiresAt) {
+		t.Fatalf("restored = %+v, before = %+v", got, before)
+	}
+	if !got.LastActiveAt.Equal(f.clock.Now()) {
+		t.Errorf("last_active_at = %v, want restart time", got.LastActiveAt)
+	}
+	if v := readFile(t, f.m, "alice", run1.ID, "/work/state"); v != "v1" {
+		t.Errorf("file = %q", v)
+	}
+	if v := run(t, f.m, "alice", run1.ID, "env", "FOO"); v != "bar\n" {
+		t.Errorf("env FOO = %q", v)
+	}
+	if h := run(t, f.m, "alice", run1.ID, "hostname"); h != run1.ID+"\n" {
+		t.Errorf("hostname = %q", h)
+	}
+	if ms := vmByID(t, f.src, run1.ID).Agent.ClockMs(); ms != f.clock.Now().UnixMilli() {
+		t.Errorf("guest clock = %d, want %d", ms, f.clock.Now().UnixMilli())
+	}
+
+	// The activity log continues: old cursors stay valid.
+	evs, _, truncated, err := f.m.Events("alice", run1.ID, lastSeq, 0)
+	if err != nil || truncated || len(evs) == 0 || evs[0].Seq != lastSeq+1 ||
+		evs[0].Kind != activity.KindLifecycle || evs[0].Reason != sandbox.ReasonRestored {
+		t.Fatalf("events after restart = %+v truncated=%v err=%v", evs, truncated, err)
+	}
+
+	pg, err := f.m.Get("bob", paused.ID)
+	if err != nil || pg.State != sandbox.StatePaused || !vmByID(t, f.src, paused.ID).Paused() {
+		t.Fatalf("paused sandbox = %+v, %v", pg, err)
+	}
+	if _, err := f.m.Resume(t.Context(), "bob", paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Stopped records are not carried over, and ownership still holds.
+	if _, err := f.m.Get("alice", stopped.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("stopped sandbox: %v", err)
+	}
+	if _, err := f.m.Get("bob", run1.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("bob sees alice's sandbox: %v", err)
+	}
+	if entries, _ := os.ReadDir(f.opts.CheckpointDir); len(entries) != 0 {
+		t.Errorf("checkpoint dir not emptied: %v", entries)
+	}
+	// Quotas count restored sandboxes.
+	if got := f.m.Stats()[sandbox.StateRunning]; got != 2 {
+		t.Errorf("running = %d, want 2", got)
+	}
+}
+
+func waitState(t *testing.T, m *sandbox.Manager, owner, id string, want sandbox.State) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got, err := m.Get(owner, id)
+		if err == nil && got.State == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state = %s, %v; want %s", got.State, err, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCheckpointExpiredTTLIsReaped(t *testing.T) {
+	f := checkpointFixture(t, nil)
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", TTL: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.restart(t, func(m *sandbox.Manager) {
+		if err := m.Checkpoint(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	f.clock.Advance(2 * time.Minute)
+	if n := f.m.RestoreCheckpoints(t.Context()); n != 1 {
+		t.Fatalf("restored %d", n)
+	}
+	f.m.Reap(t.Context())
+	if got, _ := f.m.Get("alice", sb.ID); got.State != sandbox.StateStopped || got.StopReason != "ttl expired" {
+		t.Fatalf("after reap = %+v", got)
+	}
+}
+
+func TestCheckpointRestoreFailureDropsSandbox(t *testing.T) {
+	f := checkpointFixture(t, nil)
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.src.SetRestoreErr(errors.New("boom"))
+	if n, cerr := f.checkpointRestart(t); cerr != nil || n != 0 {
+		t.Fatalf("checkpoint err = %v, restored = %d", cerr, n)
+	}
+	if _, err := f.m.Get("alice", sb.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("Get: %v", err)
+	}
+	if entries, _ := os.ReadDir(f.opts.CheckpointDir); len(entries) != 0 {
+		t.Errorf("checkpoint dir not emptied: %v", entries)
+	}
+}
+
+func TestCheckpointWithoutDiskSpaceStopsLargest(t *testing.T) {
+	f := checkpointFixture(t, func(o *sandbox.Options) {
+		// Room for one 256 MiB sandbox above the headroom, not a 512 MiB one.
+		o.FreeBytes = func(string) (uint64, error) { return (256 + 300) << 20, nil }
+	})
+	small, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	big, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", MemoryMiB: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, cerr := f.checkpointRestart(t)
+	if cerr == nil || n != 1 {
+		t.Fatalf("checkpoint err = %v, restored = %d", cerr, n)
+	}
+	if _, err := f.m.Get("alice", small.ID); err != nil {
+		t.Errorf("small sandbox lost: %v", err)
+	}
+	if _, err := f.m.Get("alice", big.ID); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("big sandbox: %v", err)
+	}
+	if !vmByID(t, f.src, big.ID).Stopped() {
+		t.Error("big sandbox's vm still running")
+	}
+	var reason string
+	for _, e := range f.Events() {
+		if e.Sandbox == big.ID && e.To == sandbox.StateStopped {
+			reason = e.Reason
+		}
+	}
+	if reason != "checkpoint failed: not enough disk space" {
+		t.Errorf("stop reason = %q", reason)
+	}
+}
+
+func TestCheckpointDeadlineStopsTheRest(t *testing.T) {
+	f := checkpointFixture(t, nil)
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.restart(t, func(m *sandbox.Manager) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := m.Checkpoint(ctx); err == nil {
+			t.Error("Checkpoint with an ended context succeeded")
+		}
+	})
+	if !vmByID(t, f.src, sb.ID).Stopped() {
+		t.Error("vm still running")
+	}
+	if n := f.m.RestoreCheckpoints(t.Context()); n != 0 {
+		t.Fatalf("restored %d", n)
+	}
+}
+
+func TestCreateAfterCheckpointIsClosed(t *testing.T) {
+	f := checkpointFixture(t, nil)
+	if err := f.m.Checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"}); !errors.Is(err, sandbox.ErrClosed) {
+		t.Fatalf("Create after Checkpoint: %v", err)
+	}
+}

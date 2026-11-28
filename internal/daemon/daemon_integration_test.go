@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,14 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // both would manage the same host nftables table.
 func startDaemon(t *testing.T, ctx context.Context, img config.Image, poolSize int) (c *client.Client, addr, token string) {
 	t.Helper()
+	cfg, token := testConfig(t, img, poolSize)
+	c, addr, _ = runDaemon(t, ctx, cfg, token)
+	return c, addr, token
+}
+
+// testConfig is a daemon config with a fresh data dir and one API key.
+func testConfig(t *testing.T, img config.Image, poolSize int) (config.Config, string) {
+	t.Helper()
 	dir := t.TempDir()
 	token, line, err := auth.Generate("e2e")
 	if err != nil {
@@ -68,7 +77,13 @@ func startDaemon(t *testing.T, ctx context.Context, img config.Image, poolSize i
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	return cfg, token
+}
 
+// runDaemon starts acd on cfg. stop shuts it down as SIGTERM would; it runs
+// at cleanup if the test has not called it.
+func runDaemon(t *testing.T, ctx context.Context, cfg config.Config, token string) (c *client.Client, addr string, stop func() error) {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	d, err := daemon.New(ctx, cfg, log)
 	if err != nil {
@@ -81,17 +96,17 @@ func startDaemon(t *testing.T, ctx context.Context, img config.Image, poolSize i
 	serveCtx, stopServe := context.WithCancel(ctx)
 	served := make(chan error, 1)
 	go func() { served <- d.Serve(serveCtx, ln) }()
-	t.Cleanup(func() {
+	stop = sync.OnceValue(func() error {
 		stopServe()
-		if err := <-served; err != nil {
-			t.Errorf("Serve: %v", err)
-		}
-		if err := d.Close(context.WithoutCancel(ctx)); err != nil {
-			t.Errorf("Close: %v", err)
+		return errors.Join(<-served, d.Close(context.WithoutCancel(ctx)))
+	})
+	t.Cleanup(func() {
+		if err := stop(); err != nil {
+			t.Errorf("stopping daemon: %v", err)
 		}
 	})
 	addr = ln.Addr().String()
-	return client.New("http://"+addr, token, nil), addr, token
+	return client.New("http://"+addr, token, nil), addr, stop
 }
 
 func agentd(t *testing.T) []byte {
@@ -228,6 +243,112 @@ func TestEndToEnd(t *testing.T) {
 	}
 	if err := c.DeleteSnapshot(ctx, snap.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestRestartKeepsSandboxes checkpoints real VMs on shutdown and restores
+// them in a new daemon on the same data dir: same ids and states, files,
+// memory and a background process all survive, and so do snapshots.
+func TestRestartKeepsSandboxes(t *testing.T) {
+	ci := testenv.CI(t)
+	rootfs := filepath.Join(t.TempDir(), "rootfs.ext4")
+	testenv.Rootfs(t, ci, rootfs, map[string]testenv.File{
+		"/usr/local/bin/agentd": {Data: agentd(t), Mode: 0o755},
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cfg, token := testConfig(t, config.Image{Name: "ci", Kernel: filepath.Join(ci, "vmlinux"), Rootfs: rootfs}, 1)
+	c, _, stop := runDaemon(t, ctx, cfg, token)
+
+	live, err := c.Create(ctx, &api.CreateSandboxRequest{Env: map[string]string{"KEEP": "yes"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.WriteFile(ctx, live.ID, "/work/notes.txt", 0o644, strings.NewReader("remember me")); err != nil {
+		t.Fatal(err)
+	}
+	// A counter in a detached process, and a value held only in memory.
+	res, err := c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "mkdir -p /dev/shm/k && echo in-memory > /dev/shm/k/v && " +
+		"setsid sh -c 'i=0; while :; do i=$((i+1)); echo $i > /tmp/count; sleep 0.2; done' >/dev/null 2>&1 < /dev/null &"})
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("start counter = %+v, %v", res, err)
+	}
+	time.Sleep(time.Second)
+	count := func(id string) int64 {
+		t.Helper()
+		res, err := c.Exec(ctx, id, &sandbox.ExecRequest{Command: "cat /tmp/count"})
+		if err != nil || res.ExitCode != 0 {
+			t.Fatalf("read counter = %+v, %v", res, err)
+		}
+		return atoi(t, strings.TrimSpace(res.Stdout))
+	}
+	countBefore := count(live.ID)
+
+	paused, err := c.Create(ctx, &api.CreateSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Pause(ctx, paused.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := c.Snapshot(ctx, live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := c.Events(ctx, live.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := evs.Next
+
+	start := time.Now()
+	if err := stop(); err != nil {
+		t.Fatalf("checkpointing shutdown: %v", err)
+	}
+	t.Logf("checkpoint of 2 sandboxes: %v", time.Since(start))
+	start = time.Now()
+	c, _, _ = runDaemon(t, ctx, cfg, token)
+	t.Logf("start with restore: %v", time.Since(start))
+
+	list, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]sandbox.State{}
+	for _, info := range list {
+		states[info.ID] = info.State
+	}
+	if states[live.ID] != sandbox.StateRunning || states[paused.ID] != sandbox.StatePaused || len(states) != 2 {
+		t.Fatalf("after restart: %v", states)
+	}
+	res, err = c.Exec(ctx, live.ID, &sandbox.ExecRequest{Command: "hostname; echo $KEEP; cat /dev/shm/k/v /work/notes.txt"})
+	want := live.ID + "\nyes\nin-memory\nremember me"
+	if err != nil || res.Stdout != want {
+		t.Fatalf("restored guest = %q, %v; want %q", res.Stdout, err, want)
+	}
+	time.Sleep(time.Second)
+	if after := count(live.ID); after <= countBefore {
+		t.Fatalf("counter %d -> %d: background process did not survive", countBefore, after)
+	}
+	more, err := c.Events(ctx, live.ID, cursor, 0)
+	if err != nil || more.Truncated || len(more.Events) == 0 || more.Events[0].Seq != cursor+1 ||
+		more.Events[0].Reason != sandbox.ReasonRestored {
+		t.Fatalf("events after restart = %+v, %v", more, err)
+	}
+	if _, err := c.Exec(ctx, paused.ID, &sandbox.ExecRequest{Argv: []string{"true"}}); err != nil {
+		t.Fatalf("exec in restored paused sandbox: %v", err)
+	}
+	fork, err := c.Create(ctx, &api.CreateSandboxRequest{FromSnapshot: snap.ID})
+	if err != nil {
+		t.Fatalf("fork of a snapshot from before the restart: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := c.ReadFile(ctx, fork.ID, "/work/notes.txt", &buf); err != nil || buf.String() != "remember me" {
+		t.Fatalf("fork file = %q, %v", buf.String(), err)
+	}
+	// The checkpoints were consumed.
+	if entries, _ := os.ReadDir(filepath.Join(cfg.DataDir, "checkpoints")); len(entries) != 0 {
+		t.Errorf("checkpoints left: %v", entries)
 	}
 }
 

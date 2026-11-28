@@ -327,12 +327,29 @@ func (p *Pool) restore(ctx context.Context, key golden.Key) (*Instance, error) {
 }
 
 // Restore starts a new, running VM from any snapshot, such as a user's fork.
-func (p *Pool) Restore(ctx context.Context, snap *golden.Snapshot) (inst *Instance, err error) {
+func (p *Pool) Restore(ctx context.Context, snap *golden.Snapshot) (*Instance, error) {
+	return p.RestoreAs(ctx, NewID(), snap, RestoreOptions{Resume: true})
+}
+
+// RestoreOptions tunes RestoreAs.
+type RestoreOptions struct {
+	// Resume starts the vCPUs; otherwise the VM stays paused.
+	Resume bool
+	// TakeOverlay moves the snapshot's overlay into the VM instead of
+	// copying it, for a snapshot that is used once and then deleted.
+	TakeOverlay bool
+}
+
+// RestoreAs starts a VM with a caller-chosen id from any snapshot, e.g. a
+// sandbox checkpointed across a restart.
+func (p *Pool) RestoreAs(ctx context.Context, id string, snap *golden.Snapshot, ro RestoreOptions) (inst *Instance, err error) {
 	key := snap.Key
-	id := NewID()
 	overlay := filepath.Join(p.opts.Dir, id+".ext4")
-	if err := storage.CloneFile(snap.Overlay, overlay); err != nil {
-		return nil, fmt.Errorf("pool: cloning overlay: %w", err)
+	moved := ro.TakeOverlay && os.Rename(snap.Overlay, overlay) == nil
+	if !moved {
+		if err := storage.CloneFile(snap.Overlay, overlay); err != nil {
+			return nil, fmt.Errorf("pool: cloning overlay: %w", err)
+		}
 	}
 	// The driver moves the overlay into the VM's chroot; this only matters on failure.
 	defer os.Remove(overlay)
@@ -358,7 +375,7 @@ func (p *Pool) Restore(ctx context.Context, snap *golden.Snapshot) (inst *Instan
 			BandwidthMiBps: p.opts.DiskBandwidthMiBps,
 		},
 		Network: netw,
-		Resume:  true,
+		Resume:  ro.Resume,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("pool: restoring %s: %w", key, err)

@@ -136,3 +136,31 @@ func TestTruncate(t *testing.T) {
 		}
 	}
 }
+
+func TestNewLogFromContinuesSequence(t *testing.T) {
+	old := activity.NewLog(3, nil)
+	for range 5 {
+		old.Append(activity.Event{Kind: activity.KindExec})
+	}
+	saved := old.Tail(3)
+
+	for name, size := range map[string]int{"same size": 3, "smaller": 2} {
+		t.Run(name, func(t *testing.T) {
+			l := activity.NewLogFrom(size, nil, saved)
+			want := []uint64{3, 4, 5}[3-size:]
+			if got := seqs(l.Tail(10)); !equal(got, want) {
+				t.Fatalf("restored = %v, want %v", got, want)
+			}
+			if e := l.Append(activity.Event{Kind: activity.KindLifecycle}); e.Seq != 6 {
+				t.Fatalf("next seq = %d, want 6", e.Seq)
+			}
+			evs, _, truncated := l.Since(4, 0)
+			if got := seqs(evs); !equal(got, []uint64{5, 6}) || truncated {
+				t.Fatalf("Since(4) = %v truncated=%v", got, truncated)
+			}
+		})
+	}
+	if e := activity.NewLogFrom(3, nil, nil).Append(activity.Event{}); e.Seq != 1 {
+		t.Fatalf("empty seed: seq = %d", e.Seq)
+	}
+}

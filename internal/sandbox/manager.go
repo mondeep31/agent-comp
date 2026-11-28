@@ -48,7 +48,14 @@ type Options struct {
 	// FirecrackerBin is fingerprinted into saved VMs: they only restore in
 	// the VMM that wrote them. Empty in tests.
 	FirecrackerBin string
-	Logger         *slog.Logger
+	// CheckpointDir holds sandboxes saved by Checkpoint across a restart.
+	// Empty disables checkpoints.
+	CheckpointDir string
+	// CheckpointConcurrency bounds sandboxes saved or restored at once.
+	CheckpointConcurrency int
+	// FreeBytes reports free disk space; nil uses the filesystem. For tests.
+	FreeBytes func(path string) (uint64, error)
+	Logger    *slog.Logger
 	// Events receives lifecycle events; nil disables them.
 	Events func(Event)
 	// Now is for tests.
@@ -125,6 +132,9 @@ func New(opts Options) (*Manager, error) {
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
+	}
+	if opts.FreeBytes == nil {
+		opts.FreeBytes = storage.FreeBytes
 	}
 	if opts.Activity.MaxEvents <= 0 {
 		opts.Activity.MaxEvents = config.Default().Activity.MaxEvents

@@ -92,6 +92,21 @@ func NewLog(size int, now func() time.Time) *Log {
 	return &Log{buf: make([]Event, 0, min(size, 64)), size: size, next: 1, subs: map[chan Event]struct{}{}, now: now}
 }
 
+// NewLogFrom is NewLog seeded with events saved from an earlier log, oldest
+// first, such as across a restart. Sequence numbers continue after the last
+// one, so readers' cursors stay valid.
+func NewLogFrom(size int, now func() time.Time, events []Event) *Log {
+	l := NewLog(size, now)
+	if len(events) > l.size {
+		events = events[len(events)-l.size:]
+	}
+	l.buf = append(l.buf, events...)
+	if n := len(events); n > 0 {
+		l.next = events[n-1].Seq + 1
+	}
+	return l
+}
+
 // Append records e, filling in Seq and Time, and returns it.
 func (l *Log) Append(e Event) Event {
 	l.mu.Lock()

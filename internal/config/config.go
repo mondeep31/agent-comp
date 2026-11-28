@@ -28,6 +28,27 @@ type Config struct {
 	Network       Network         `yaml:"network"`
 	Auth          Auth            `yaml:"auth"`
 	Activity      Activity        `yaml:"activity"`
+	Shutdown      Shutdown        `yaml:"shutdown"`
+}
+
+// Shutdown modes.
+const (
+	// ShutdownCheckpoint saves sandboxes to disk on shutdown and restores
+	// them on the next start.
+	ShutdownCheckpoint = "checkpoint"
+	// ShutdownDestroy destroys sandboxes on shutdown.
+	ShutdownDestroy = "destroy"
+)
+
+// Shutdown configures what happens to sandboxes when acd stops.
+type Shutdown struct {
+	// Mode is ShutdownCheckpoint or ShutdownDestroy.
+	Mode string `yaml:"mode"`
+	// Timeout bounds the whole shutdown. Sandboxes not yet saved when it
+	// ends are destroyed. Keep systemd's TimeoutStopSec above it.
+	Timeout time.Duration `yaml:"timeout"`
+	// Concurrency is how many sandboxes are saved or restored at once.
+	Concurrency int `yaml:"concurrency"`
 }
 
 // Activity configures each sandbox's in-memory activity log (commands, file
@@ -210,6 +231,7 @@ func Default() Config {
 		},
 		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
 		Activity: Activity{MaxEvents: 1000},
+		Shutdown: Shutdown{Mode: ShutdownCheckpoint, Timeout: 2 * time.Minute, Concurrency: 2},
 	}
 }
 
@@ -340,6 +362,11 @@ func (c *Config) Validate() error {
 	check(l.RequestsPerSecond > 0 && l.RequestBurst >= 1, "limits.requests_per_second must be > 0 and limits.request_burst >= 1")
 
 	check(c.Activity.MaxEvents >= 1 && c.Activity.MaxEvents <= 100000, "activity.max_events must be in [1, 100000]")
+
+	check(c.Shutdown.Mode == ShutdownCheckpoint || c.Shutdown.Mode == ShutdownDestroy,
+		"shutdown.mode must be %q or %q", ShutdownCheckpoint, ShutdownDestroy)
+	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
+	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
 
 	check(c.Pool.Size >= 0, "pool.size must be >= 0")
 	check(c.Pool.RefillConcurrency >= 1, "pool.refill_concurrency must be >= 1")
