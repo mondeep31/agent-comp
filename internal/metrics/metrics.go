@@ -23,6 +23,7 @@ type Metrics struct {
 	requestDur  *prometheus.HistogramVec
 	transitions *prometheus.CounterVec
 	createDur   *prometheus.HistogramVec
+	liveViews   *prometheus.GaugeVec
 }
 
 func New() *Metrics {
@@ -51,9 +52,24 @@ func New() *Metrics {
 			Help:    "Time from create request to a configured sandbox, by source (warm pool, cold restore, fork).",
 			Buckets: []float64{.005, .01, .015, .02, .03, .05, .075, .1, .15, .25, .5, 1, 5},
 		}, []string{"source"}),
+		liveViews: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: namespace, Name: "live_views",
+			Help: "Open live views (VNC over WebSocket), by mode: view or control.",
+		}, []string{"mode"}),
 	}
-	reg.MustRegister(m.requests, m.requestDur, m.transitions, m.createDur)
+	reg.MustRegister(m.requests, m.requestDur, m.transitions, m.createDur, m.liveViews)
 	return m
+}
+
+// LiveView counts an open live view until the returned func is called.
+func (m *Metrics) LiveView(control bool) (done func()) {
+	mode := "view"
+	if control {
+		mode = "control"
+	}
+	g := m.liveViews.WithLabelValues(mode)
+	g.Inc()
+	return g.Dec
 }
 
 // Handler serves the metrics.

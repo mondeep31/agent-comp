@@ -22,6 +22,11 @@ for every action except `cursor_position` and `wait`, a screenshot as MCP
 image content (`"screenshot": false` turns it off). Create the computer with
 `image: "desktop"` to get a screen; it boots into a maximized Chromium.
 
+While a person controls the screen from a live view (see
+[Live view and human control](API.md#live-view-and-human-control)), input
+actions fail with an error saying "a person is controlling this screen".
+`screenshot` still works, so an agent can wait, look and retry.
+
 There are two transports and both use the same API key.
 
 ## Streamable HTTP (remote agents)

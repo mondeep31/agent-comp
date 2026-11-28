@@ -365,8 +365,9 @@ func (Button) EnumDescriptor() ([]byte, []int) {
 //	Configure: host Configure               -> guest Ack
 //	Screenshot: host Screenshot             -> guest ScreenshotInfo, FileData* (last has eof)
 //	Input:     host Input                   -> guest InputResult
+//	Tunnel:    host Tunnel                  -> guest Ack, then raw bytes both ways
 //
-// Screenshot and Input need a display; a headless guest, or one whose
+// Screenshot, Input and Tunnel "vnc" need a display; a headless guest, or one whose
 // display is not ready, answers ERROR_CODE_UNAVAILABLE.
 type Frame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -393,6 +394,7 @@ type Frame struct {
 	//	*Frame_ScreenshotInfo
 	//	*Frame_Input
 	//	*Frame_InputResult
+	//	*Frame_Tunnel
 	Kind          isFrame_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -624,6 +626,15 @@ func (x *Frame) GetInputResult() *InputResult {
 	return nil
 }
 
+func (x *Frame) GetTunnel() *Tunnel {
+	if x != nil {
+		if x, ok := x.Kind.(*Frame_Tunnel); ok {
+			return x.Tunnel
+		}
+	}
+	return nil
+}
+
 type isFrame_Kind interface {
 	isFrame_Kind()
 }
@@ -712,6 +723,10 @@ type Frame_InputResult struct {
 	InputResult *InputResult `protobuf:"bytes,21,opt,name=input_result,json=inputResult,proto3,oneof"`
 }
 
+type Frame_Tunnel struct {
+	Tunnel *Tunnel `protobuf:"bytes,22,opt,name=tunnel,proto3,oneof"`
+}
+
 func (*Frame_Error) isFrame_Kind() {}
 
 func (*Frame_Ping) isFrame_Kind() {}
@@ -753,6 +768,8 @@ func (*Frame_ScreenshotInfo) isFrame_Kind() {}
 func (*Frame_Input) isFrame_Kind() {}
 
 func (*Frame_InputResult) isFrame_Kind() {}
+
+func (*Frame_Tunnel) isFrame_Kind() {}
 
 type Error struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2622,11 +2639,61 @@ func (x *InputResult) GetCursorY() int32 {
 	return 0
 }
 
+// Turns the connection into a raw byte stream to a fixed service inside the
+// guest. agentd answers Ack once connected (or Error), and every byte after
+// the Ack is the service's own protocol. Only listed targets are reachable,
+// never an arbitrary address.
+type Tunnel struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "vnc": the screen's VNC server (RFB), started on first use. Needs a
+	// display.
+	Target        string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Tunnel) Reset() {
+	*x = Tunnel{}
+	mi := &file_agentcomp_agentd_v1_agentd_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Tunnel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Tunnel) ProtoMessage() {}
+
+func (x *Tunnel) ProtoReflect() protoreflect.Message {
+	mi := &file_agentcomp_agentd_v1_agentd_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Tunnel.ProtoReflect.Descriptor instead.
+func (*Tunnel) Descriptor() ([]byte, []int) {
+	return file_agentcomp_agentd_v1_agentd_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *Tunnel) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
 var File_agentcomp_agentd_v1_agentd_proto protoreflect.FileDescriptor
 
 const file_agentcomp_agentd_v1_agentd_proto_rawDesc = "" +
 	"\n" +
-	" agentcomp/agentd/v1/agentd.proto\x12\x13agentcomp.agentd.v1\"\x94\n" +
+	" agentcomp/agentd/v1/agentd.proto\x12\x13agentcomp.agentd.v1\"\xcb\n" +
 	"\n" +
 	"\x05Frame\x122\n" +
 	"\x05error\x18\x01 \x01(\v2\x1a.agentcomp.agentd.v1.ErrorH\x00R\x05error\x12/\n" +
@@ -2658,7 +2725,8 @@ const file_agentcomp_agentd_v1_agentd_proto_rawDesc = "" +
 	"screenshot\x12N\n" +
 	"\x0fscreenshot_info\x18\x13 \x01(\v2#.agentcomp.agentd.v1.ScreenshotInfoH\x00R\x0escreenshotInfo\x122\n" +
 	"\x05input\x18\x14 \x01(\v2\x1a.agentcomp.agentd.v1.InputH\x00R\x05input\x12E\n" +
-	"\finput_result\x18\x15 \x01(\v2 .agentcomp.agentd.v1.InputResultH\x00R\vinputResultB\x06\n" +
+	"\finput_result\x18\x15 \x01(\v2 .agentcomp.agentd.v1.InputResultH\x00R\vinputResult\x125\n" +
+	"\x06tunnel\x18\x16 \x01(\v2\x1b.agentcomp.agentd.v1.TunnelH\x00R\x06tunnelB\x06\n" +
 	"\x04kind\"U\n" +
 	"\x05Error\x122\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x1e.agentcomp.agentd.v1.ErrorCodeR\x04code\x12\x18\n" +
@@ -2786,7 +2854,9 @@ const file_agentcomp_agentd_v1_agentd_proto_rawDesc = "" +
 	"\x02ms\x18\x01 \x01(\rR\x02ms\"C\n" +
 	"\vInputResult\x12\x19\n" +
 	"\bcursor_x\x18\x01 \x01(\x05R\acursorX\x12\x19\n" +
-	"\bcursor_y\x18\x02 \x01(\x05R\acursorY*\xf2\x01\n" +
+	"\bcursor_y\x18\x02 \x01(\x05R\acursorY\" \n" +
+	"\x06Tunnel\x12\x16\n" +
+	"\x06target\x18\x01 \x01(\tR\x06target*\xf2\x01\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ERROR_CODE_NOT_FOUND\x10\x01\x12 \n" +
@@ -2835,7 +2905,7 @@ func file_agentcomp_agentd_v1_agentd_proto_rawDescGZIP() []byte {
 }
 
 var file_agentcomp_agentd_v1_agentd_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_agentcomp_agentd_v1_agentd_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_agentcomp_agentd_v1_agentd_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_agentcomp_agentd_v1_agentd_proto_goTypes = []any{
 	(ErrorCode)(0),         // 0: agentcomp.agentd.v1.ErrorCode
 	(Stream)(0),            // 1: agentcomp.agentd.v1.Stream
@@ -2875,8 +2945,9 @@ var file_agentcomp_agentd_v1_agentd_proto_goTypes = []any{
 	(*Text)(nil),           // 35: agentcomp.agentd.v1.Text
 	(*Delay)(nil),          // 36: agentcomp.agentd.v1.Delay
 	(*InputResult)(nil),    // 37: agentcomp.agentd.v1.InputResult
-	nil,                    // 38: agentcomp.agentd.v1.ExecStart.EnvEntry
-	nil,                    // 39: agentcomp.agentd.v1.Configure.EnvEntry
+	(*Tunnel)(nil),         // 38: agentcomp.agentd.v1.Tunnel
+	nil,                    // 39: agentcomp.agentd.v1.ExecStart.EnvEntry
+	nil,                    // 40: agentcomp.agentd.v1.Configure.EnvEntry
 }
 var file_agentcomp_agentd_v1_agentd_proto_depIdxs = []int32{
 	7,  // 0: agentcomp.agentd.v1.Frame.error:type_name -> agentcomp.agentd.v1.Error
@@ -2900,32 +2971,33 @@ var file_agentcomp_agentd_v1_agentd_proto_depIdxs = []int32{
 	28, // 18: agentcomp.agentd.v1.Frame.screenshot_info:type_name -> agentcomp.agentd.v1.ScreenshotInfo
 	29, // 19: agentcomp.agentd.v1.Frame.input:type_name -> agentcomp.agentd.v1.Input
 	37, // 20: agentcomp.agentd.v1.Frame.input_result:type_name -> agentcomp.agentd.v1.InputResult
-	0,  // 21: agentcomp.agentd.v1.Error.code:type_name -> agentcomp.agentd.v1.ErrorCode
-	10, // 22: agentcomp.agentd.v1.Pong.display:type_name -> agentcomp.agentd.v1.Display
-	38, // 23: agentcomp.agentd.v1.ExecStart.env:type_name -> agentcomp.agentd.v1.ExecStart.EnvEntry
-	1,  // 24: agentcomp.agentd.v1.ExecOutput.stream:type_name -> agentcomp.agentd.v1.Stream
-	2,  // 25: agentcomp.agentd.v1.FileInfo.type:type_name -> agentcomp.agentd.v1.FileType
-	19, // 26: agentcomp.agentd.v1.DirListing.entries:type_name -> agentcomp.agentd.v1.FileInfo
-	23, // 27: agentcomp.agentd.v1.Configure.network:type_name -> agentcomp.agentd.v1.NetworkConfig
-	39, // 28: agentcomp.agentd.v1.Configure.env:type_name -> agentcomp.agentd.v1.Configure.EnvEntry
-	3,  // 29: agentcomp.agentd.v1.Screenshot.format:type_name -> agentcomp.agentd.v1.ImageFormat
-	26, // 30: agentcomp.agentd.v1.Screenshot.region:type_name -> agentcomp.agentd.v1.Region
-	3,  // 31: agentcomp.agentd.v1.ScreenshotInfo.format:type_name -> agentcomp.agentd.v1.ImageFormat
-	30, // 32: agentcomp.agentd.v1.Input.events:type_name -> agentcomp.agentd.v1.InputEvent
-	31, // 33: agentcomp.agentd.v1.InputEvent.move:type_name -> agentcomp.agentd.v1.PointerMove
-	32, // 34: agentcomp.agentd.v1.InputEvent.button:type_name -> agentcomp.agentd.v1.PointerButton
-	33, // 35: agentcomp.agentd.v1.InputEvent.scroll:type_name -> agentcomp.agentd.v1.Scroll
-	34, // 36: agentcomp.agentd.v1.InputEvent.key:type_name -> agentcomp.agentd.v1.Key
-	35, // 37: agentcomp.agentd.v1.InputEvent.text:type_name -> agentcomp.agentd.v1.Text
-	36, // 38: agentcomp.agentd.v1.InputEvent.delay:type_name -> agentcomp.agentd.v1.Delay
-	5,  // 39: agentcomp.agentd.v1.PointerButton.button:type_name -> agentcomp.agentd.v1.Button
-	4,  // 40: agentcomp.agentd.v1.PointerButton.action:type_name -> agentcomp.agentd.v1.Action
-	4,  // 41: agentcomp.agentd.v1.Key.action:type_name -> agentcomp.agentd.v1.Action
-	42, // [42:42] is the sub-list for method output_type
-	42, // [42:42] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	38, // 21: agentcomp.agentd.v1.Frame.tunnel:type_name -> agentcomp.agentd.v1.Tunnel
+	0,  // 22: agentcomp.agentd.v1.Error.code:type_name -> agentcomp.agentd.v1.ErrorCode
+	10, // 23: agentcomp.agentd.v1.Pong.display:type_name -> agentcomp.agentd.v1.Display
+	39, // 24: agentcomp.agentd.v1.ExecStart.env:type_name -> agentcomp.agentd.v1.ExecStart.EnvEntry
+	1,  // 25: agentcomp.agentd.v1.ExecOutput.stream:type_name -> agentcomp.agentd.v1.Stream
+	2,  // 26: agentcomp.agentd.v1.FileInfo.type:type_name -> agentcomp.agentd.v1.FileType
+	19, // 27: agentcomp.agentd.v1.DirListing.entries:type_name -> agentcomp.agentd.v1.FileInfo
+	23, // 28: agentcomp.agentd.v1.Configure.network:type_name -> agentcomp.agentd.v1.NetworkConfig
+	40, // 29: agentcomp.agentd.v1.Configure.env:type_name -> agentcomp.agentd.v1.Configure.EnvEntry
+	3,  // 30: agentcomp.agentd.v1.Screenshot.format:type_name -> agentcomp.agentd.v1.ImageFormat
+	26, // 31: agentcomp.agentd.v1.Screenshot.region:type_name -> agentcomp.agentd.v1.Region
+	3,  // 32: agentcomp.agentd.v1.ScreenshotInfo.format:type_name -> agentcomp.agentd.v1.ImageFormat
+	30, // 33: agentcomp.agentd.v1.Input.events:type_name -> agentcomp.agentd.v1.InputEvent
+	31, // 34: agentcomp.agentd.v1.InputEvent.move:type_name -> agentcomp.agentd.v1.PointerMove
+	32, // 35: agentcomp.agentd.v1.InputEvent.button:type_name -> agentcomp.agentd.v1.PointerButton
+	33, // 36: agentcomp.agentd.v1.InputEvent.scroll:type_name -> agentcomp.agentd.v1.Scroll
+	34, // 37: agentcomp.agentd.v1.InputEvent.key:type_name -> agentcomp.agentd.v1.Key
+	35, // 38: agentcomp.agentd.v1.InputEvent.text:type_name -> agentcomp.agentd.v1.Text
+	36, // 39: agentcomp.agentd.v1.InputEvent.delay:type_name -> agentcomp.agentd.v1.Delay
+	5,  // 40: agentcomp.agentd.v1.PointerButton.button:type_name -> agentcomp.agentd.v1.Button
+	4,  // 41: agentcomp.agentd.v1.PointerButton.action:type_name -> agentcomp.agentd.v1.Action
+	4,  // 42: agentcomp.agentd.v1.Key.action:type_name -> agentcomp.agentd.v1.Action
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_agentcomp_agentd_v1_agentd_proto_init() }
@@ -2955,6 +3027,7 @@ func file_agentcomp_agentd_v1_agentd_proto_init() {
 		(*Frame_ScreenshotInfo)(nil),
 		(*Frame_Input)(nil),
 		(*Frame_InputResult)(nil),
+		(*Frame_Tunnel)(nil),
 	}
 	file_agentcomp_agentd_v1_agentd_proto_msgTypes[24].OneofWrappers = []any{
 		(*InputEvent_Move)(nil),
@@ -2970,7 +3043,7 @@ func file_agentcomp_agentd_v1_agentd_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_agentcomp_agentd_v1_agentd_proto_rawDesc), len(file_agentcomp_agentd_v1_agentd_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

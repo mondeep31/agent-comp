@@ -10,6 +10,7 @@ pub mod keys;
 pub mod ops;
 #[cfg(target_os = "linux")]
 pub mod session;
+pub mod vnc;
 pub mod x11;
 
 use std::fmt;

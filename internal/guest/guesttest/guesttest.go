@@ -49,7 +49,12 @@ type Agent struct {
 	cursorX int32
 	cursorY int32
 	inputs  []*agentdv1.InputEvent
+	// vncIn is every byte viewers sent through the VNC tunnel.
+	vncIn []byte
 }
+
+// VNCGreeting is what the fake VNC server sends first, straight after Ack.
+const VNCGreeting = "RFB 003.008\n"
 
 func NewAgent() *Agent {
 	return &Agent{files: map[string][]byte{}, env: map[string]string{}}
@@ -78,6 +83,13 @@ func (a *Agent) Inputs() []*agentdv1.InputEvent {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]*agentdv1.InputEvent(nil), a.inputs...)
+}
+
+// VNCInput returns every byte received through VNC tunnels so far.
+func (a *Agent) VNCInput() []byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]byte(nil), a.vncIn...)
 }
 
 // ClockMs is the wall clock most recently set through Configure.
@@ -165,8 +177,45 @@ func (a *Agent) Serve(c net.Conn) {
 		a.write(c, r, k.WriteFile)
 	case *agentdv1.Frame_ExecStart:
 		a.exec(c, r, k.ExecStart)
+	case *agentdv1.Frame_Tunnel:
+		a.tunnel(c, r, k.Tunnel)
 	default:
 		fail(c, agentdv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "unexpected %T", k)
+	}
+}
+
+// tunnel is a fake VNC server: it greets, then records what viewers send.
+func (a *Agent) tunnel(c net.Conn, r *bufio.Reader, req *agentdv1.Tunnel) {
+	if req.GetTarget() != "vnc" {
+		fail(c, agentdv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "unknown tunnel target %q", req.GetTarget())
+		return
+	}
+	a.mu.Lock()
+	d := a.Display
+	a.mu.Unlock()
+	if d == nil || !d.GetReady() {
+		fail(c, agentdv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "no display")
+		return
+	}
+	// Ack and greeting in one write, so the host must not lose bytes it
+	// buffered while reading the Ack.
+	var buf bytes.Buffer
+	_ = guest.WriteFrame(&buf, &agentdv1.Frame{Kind: &agentdv1.Frame_Ack{Ack: &agentdv1.Ack{}}})
+	buf.WriteString(VNCGreeting)
+	if _, err := c.Write(buf.Bytes()); err != nil {
+		return
+	}
+	chunk := make([]byte, 4096)
+	for {
+		n, err := r.Read(chunk)
+		if n > 0 {
+			a.mu.Lock()
+			a.vncIn = append(a.vncIn, chunk[:n]...)
+			a.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
 	}
 }
 

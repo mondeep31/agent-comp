@@ -219,6 +219,15 @@ func (m *Manager) Computer(ctx context.Context, owner, id string, a *ComputerAct
 		}
 	}
 
+	if len(events) > 0 {
+		if err := m.checkAgentInput(owner, id); err != nil {
+			// Watchers see that the agent tried and was held off.
+			ev := m.computerEvent(a)
+			ev.Error = errText(err)
+			m.record(owner, id, ev)
+			return nil, err
+		}
+	}
 	c, done, err := m.Use(ctx, owner, id)
 	if err != nil {
 		return nil, err

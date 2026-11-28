@@ -371,3 +371,33 @@ func (c *Client) Input(ctx context.Context, req *agentdv1.Input) (*agentdv1.Inpu
 	}
 	return nil, unexpected(f, "InputResult")
 }
+
+// Tunnel opens a raw byte stream to a fixed service in the guest; "vnc" is
+// the screen's VNC server. Closing the returned conn, or ending ctx, closes
+// the tunnel.
+func (c *Client) Tunnel(ctx context.Context, target string) (net.Conn, error) {
+	cn, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := cn.send(&agentdv1.Frame{Kind: &agentdv1.Frame_Tunnel{Tunnel: &agentdv1.Tunnel{Target: target}}}); err != nil {
+		_ = cn.Close()
+		return nil, fmt.Errorf("guest: write: %w", err)
+	}
+	f, err := cn.recv(ctx)
+	if err != nil {
+		_ = cn.Close()
+		return nil, err
+	}
+	if f.GetAck() == nil {
+		_ = cn.Close()
+		return nil, unexpected(f, "Ack")
+	}
+	return &tunnelConn{conn: cn}, nil
+}
+
+// tunnelConn reads through the frame reader's buffer, which may already hold
+// the service's first bytes.
+type tunnelConn struct{ *conn }
+
+func (t *tunnelConn) Read(p []byte) (int, error) { return t.r.Read(p) }

@@ -23,8 +23,9 @@ option go_package = "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1;
 //   Configure: host Configure               -> guest Ack
 //   Screenshot: host Screenshot             -> guest ScreenshotInfo, FileData* (last has eof)
 //   Input:     host Input                   -> guest InputResult
+//   Tunnel:    host Tunnel                  -> guest Ack, then raw bytes both ways
 //
-// Screenshot and Input need a display; a headless guest, or one whose
+// Screenshot, Input and Tunnel "vnc" need a display; a headless guest, or one whose
 // display is not ready, answers ERROR_CODE_UNAVAILABLE.
 message Frame {
   oneof kind {
@@ -49,6 +50,7 @@ message Frame {
     ScreenshotInfo screenshot_info = 19;
     Input input = 20;
     InputResult input_result = 21;
+    Tunnel tunnel = 22;
   }
 }
 
@@ -307,4 +309,14 @@ message InputResult {
   // Pointer position after the batch.
   int32 cursor_x = 1;
   int32 cursor_y = 2;
+}
+
+// Turns the connection into a raw byte stream to a fixed service inside the
+// guest. agentd answers Ack once connected (or Error), and every byte after
+// the Ack is the service's own protocol. Only listed targets are reachable,
+// never an arbitrary address.
+message Tunnel {
+  // "vnc": the screen's VNC server (RFB), started on first use. Needs a
+  // display.
+  string target = 1;
 }

@@ -36,6 +36,8 @@ pub struct State {
     pub display_state: std::path::PathBuf,
     /// The X connection for screenshots and input, opened on first use.
     pub(crate) x11: Mutex<Option<display::x11::Conn>>,
+    /// The VNC server behind `Tunnel`, started on first use.
+    pub(crate) vnc: display::vnc::Vnc,
 }
 
 impl Default for State {
@@ -58,6 +60,7 @@ impl State {
             display: None,
             display_state: display::STATE_FILE.into(),
             x11: Mutex::new(None),
+            vnc: display::vnc::Vnc::default(),
         }
     }
 
@@ -150,6 +153,7 @@ where
         Kind::Input(req) => display::ops::input(req, Arc::clone(&state))
             .await
             .map(Kind::InputResult),
+        Kind::Tunnel(req) => return display::vnc::tunnel(stream, req, &state).await,
         other => Err(AgentError::invalid(format!(
             "unexpected opening frame: {}",
             kind_name(&other)
@@ -187,6 +191,7 @@ fn kind_name(kind: &Kind) -> &'static str {
         Kind::ScreenshotInfo(_) => "ScreenshotInfo",
         Kind::Input(_) => "Input",
         Kind::InputResult(_) => "InputResult",
+        Kind::Tunnel(_) => "Tunnel",
     }
 }
 

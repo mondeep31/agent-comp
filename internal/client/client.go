@@ -389,3 +389,14 @@ func (c *Client) FollowEvents(ctx context.Context, id string, after uint64, fn f
 		}
 	}
 }
+
+// Control takes ("take"), renews ("heartbeat") or releases ("release") a
+// person's control of a sandbox's screen. Release returns a nil Control.
+func (c *Client) Control(ctx context.Context, id, action, holder string) (*sandbox.Control, error) {
+	req := api.ControlRequest{Action: action, Holder: holder}
+	if action == "release" {
+		return nil, c.json(ctx, http.MethodPost, sb(id, "/control"), nil, req, nil)
+	}
+	var out sandbox.Control
+	return &out, c.json(ctx, http.MethodPost, sb(id, "/control"), nil, req, &out)
+}

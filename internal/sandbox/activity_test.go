@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/activity"
@@ -149,5 +150,53 @@ func TestActivityStreamEndsWhenStopped(t *testing.T) {
 	}
 	if !log.Closed() {
 		t.Fatal("log not closed after delete")
+	}
+}
+
+func TestControlExpiresWithoutHeartbeat(t *testing.T) {
+	f := newDesktopFixture(t)
+	ctx := t.Context()
+	desk, err := f.m.Create(ctx, sandbox.CreateRequest{Owner: "alice", Image: "desktop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctl, err := f.m.TakeControl("alice", desk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	click := &sandbox.ComputerAction{Action: "left_click", Coordinate: []int{1, 1}}
+	if _, err := f.m.Computer(ctx, "alice", desk.ID, click); !errors.Is(err, sandbox.ErrHumanControl) || !errors.Is(err, sandbox.ErrConflict) {
+		t.Fatalf("agent input while controlled: %v", err)
+	}
+	if evs := allEvents(t, f.m, "alice", desk.ID); !strings.Contains(evs[len(evs)-1].Error, "person is controlling") {
+		t.Fatalf("refused action not recorded: %+v", evs[len(evs)-1])
+	}
+	f.clock.Advance(sandbox.ControlTTL / 2)
+	if _, err := f.m.Heartbeat("alice", desk.ID, ctl.Holder); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(sandbox.ControlTTL - time.Second)
+	if !f.m.HoldsControl("alice", desk.ID, ctl.Holder) {
+		t.Fatal("heartbeat did not extend control")
+	}
+	f.clock.Advance(2 * time.Second)
+	f.m.Reap(ctx)
+	if f.m.HoldsControl("alice", desk.ID, ctl.Holder) {
+		t.Fatal("control outlived its heartbeats")
+	}
+	if _, err := f.m.Computer(ctx, "alice", desk.ID, click); err != nil {
+		t.Fatalf("agent input after expiry: %v", err)
+	}
+	if _, err := f.m.Heartbeat("alice", desk.ID, ctl.Holder); !errors.Is(err, sandbox.ErrConflict) {
+		t.Fatalf("late heartbeat: %v", err)
+	}
+	var states []string
+	for _, e := range allEvents(t, f.m, "alice", desk.ID) {
+		if e.Kind == activity.KindControl {
+			states = append(states, e.State)
+		}
+	}
+	if strings.Join(states, ",") != "taken,expired" {
+		t.Fatalf("control events = %v", states)
 	}
 }

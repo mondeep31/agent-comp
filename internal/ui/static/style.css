@@ -164,3 +164,33 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .ev.note { display: block; font-style: italic; }
 .ev.pointable { cursor: pointer; }
 .ev.pointable:hover, .ev.pointable:focus-visible { background: var(--bg); outline: none; }
+
+.main { display: grid; gap: 10px; min-width: 0; }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn {
+  font: inherit; font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled), .btn:focus-visible { border-color: var(--accent); outline: none; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.live-state { color: var(--muted); font-size: 13px; }
+.live-state[data-kind="live"] { color: var(--ok); }
+.live-state[data-kind="control"] { color: var(--bad); font-weight: 600; }
+.banner {
+  background: color-mix(in srgb, var(--bad) 14%, var(--panel));
+  border: 1px solid var(--bad);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.live { position: absolute; inset: 0; }
+.live > div { background: #111 !important; }
+.state-control { color: var(--bad); }

@@ -121,6 +121,8 @@ func (s *Server) Handler() http.Handler {
 		"POST /v1/sandboxes/{id}/computer":  s.computer,
 		"GET /v1/sandboxes/{id}/events":     s.events,
 		"GET /v1/sandboxes/{id}/events/ws":  s.eventsWS,
+		"POST /v1/sandboxes/{id}/control":   s.control,
+		"GET /v1/sandboxes/{id}/vnc/ws":     s.vncWS,
 		"GET /v1/snapshots":                 s.listSnapshots,
 		"GET /v1/images":                    s.listImages,
 		"DELETE /v1/snapshots/{id}":         s.deleteSnapshot,

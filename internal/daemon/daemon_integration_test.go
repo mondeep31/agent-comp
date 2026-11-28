@@ -5,9 +5,11 @@ package daemon_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image/png"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/mondeep31/agent-comp/internal/api"
@@ -294,7 +297,7 @@ func TestDesktopImage(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	c, _, _ := startDaemon(t, ctx, img, 1)
+	c, addr, token := startDaemon(t, ctx, img, 1)
 
 	start := time.Now()
 	sb, err := c.Create(ctx, &api.CreateSandboxRequest{})
@@ -405,12 +408,42 @@ func TestDesktopImage(t *testing.T) {
 	}
 	act(sandbox.ComputerAction{Action: "scroll", Coordinate: []int{640, 400}, ScrollDirection: "down", ScrollAmount: 3})
 
+	// Live view: a real RFB session through acd to the guest's x11vnc.
+	begin := time.Now()
+	view := rfbSession(t, ctx, addr, token, sb.ID, "")
+	t.Logf("live view handshake (starts x11vnc): %v", time.Since(begin))
+	// Keys from a watcher never reach the page: the title stays "T:Zz".
+	rfbKey(t, view, 'x')
+	time.Sleep(time.Second)
+	if got := title(); !strings.HasPrefix(got, "T:Zz ") {
+		t.Fatalf("view-only key reached the page: title %q", got)
+	}
+	_ = view.Close()
+
+	// With control, the person types and the agent waits.
+	ctl, err := c.Control(ctx, sb.ID, "take", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := rfbSession(t, ctx, addr, token, sb.ID, ctl.Holder)
+	rfbKey(t, drive, 'q')
+	waitTitle("T:Zzq")
+	if _, err := c.Computer(ctx, sb.ID, &sandbox.ComputerAction{Action: "type", Text: "agent"}); !errors.Is(err, sandbox.ErrConflict) {
+		t.Fatalf("agent input while a person controls the screen: %v", err)
+	}
+	_ = drive.Close()
+	if _, err := c.Control(ctx, sb.ID, "release", ctl.Holder); err != nil {
+		t.Fatal(err)
+	}
+	act(sandbox.ComputerAction{Action: "type", Text: "!"})
+	waitTitle("T:Zzq!")
+
 	// After a pause the screen and the clock come back.
 	if _, err := c.Pause(ctx, sb.ID); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Second)
-	begin := time.Now()
+	begin = time.Now()
 	shot(sandbox.ScreenshotOptions{Format: "jpeg"})
 	t.Logf("screenshot after pause (auto-resume): %v", time.Since(begin))
 	skew := run("echo $(( $(date +%s) ))")
@@ -505,6 +538,76 @@ func TestDesktopDensity(t *testing.T) {
 	for _, id := range ids {
 		if err := c.Delete(ctx, id); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// rfbSession opens a live view and completes the RFB 3.8 handshake. It checks
+// the server's framebuffer is the sandbox's 1280x800 screen.
+func rfbSession(t *testing.T, ctx context.Context, addr, token, id, holder string) net.Conn {
+	t.Helper()
+	u := "ws://" + addr + "/v1/sandboxes/" + id + "/vnc/ws"
+	if holder != "" {
+		u += "?control=" + holder
+	}
+	ws, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + token}},
+		Subprotocols: []string{"binary"},
+	})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	if err != nil {
+		t.Fatalf("live view: %v", err)
+	}
+	ws.SetReadLimit(64 << 20)
+	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
+	read := func(n int) []byte {
+		t.Helper()
+		b := make([]byte, n)
+		if _, err := io.ReadFull(conn, b); err != nil {
+			t.Fatalf("rfb read: %v", err)
+		}
+		return b
+	}
+	write := func(b []byte) {
+		t.Helper()
+		if _, err := conn.Write(b); err != nil {
+			t.Fatalf("rfb write: %v", err)
+		}
+	}
+	if v := read(12); !strings.HasPrefix(string(v), "RFB 003.") {
+		t.Fatalf("server version %q", v)
+	}
+	write([]byte("RFB 003.008\n"))
+	types := read(int(read(1)[0]))
+	if !bytes.Contains(types, []byte{1}) {
+		t.Fatalf("security types %v lack None", types)
+	}
+	write([]byte{1})
+	if res := read(4); binary.BigEndian.Uint32(res) != 0 {
+		t.Fatalf("security result %v", res)
+	}
+	write([]byte{1}) // ClientInit: shared
+	init := read(24)
+	w, h := binary.BigEndian.Uint16(init[0:2]), binary.BigEndian.Uint16(init[2:4])
+	read(int(binary.BigEndian.Uint32(init[20:24]))) // desktop name
+	if w != 1280 || h != 800 {
+		t.Fatalf("framebuffer %dx%d", w, h)
+	}
+	// Drain whatever the server sends from now on.
+	go func() { _, _ = io.Copy(io.Discard, conn) }()
+	return conn
+}
+
+// rfbKey presses and releases a key by keysym.
+func rfbKey(t *testing.T, conn net.Conn, sym uint32) {
+	t.Helper()
+	for _, down := range []byte{1, 0} {
+		msg := []byte{4, down, 0, 0, 0, 0, 0, 0}
+		binary.BigEndian.PutUint32(msg[4:], sym)
+		if _, err := conn.Write(msg); err != nil {
+			t.Fatalf("rfb key: %v", err)
 		}
 	}
 }

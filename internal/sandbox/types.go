@@ -102,6 +102,9 @@ type Info struct {
 	StartupMs    int64             `json:"startup_ms"`
 	StopReason   string            `json:"stop_reason,omitempty"`
 	Metadata     map[string]string `json:"metadata,omitempty"`
+	// HumanControl is true while a person controls the screen, when agents'
+	// input actions fail.
+	HumanControl bool `json:"human_control,omitempty"`
 	// LastActivity is the newest entry in the sandbox's activity log.
 	LastActivity *activity.Event `json:"last_activity,omitempty"`
 }

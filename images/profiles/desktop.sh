@@ -16,6 +16,8 @@ PACKAGES=(
   tar gzip xz-utils unzip jq nano curl git python3 sqlite3
   # the screen
   xvfb xkb-data x11-xkb-utils x11-utils xdotool openbox xterm
+  # live view for people watching (agentd starts it on demand)
+  x11vnc
   chromium chromium-sandbox
   fonts-dejavu-core fonts-liberation
 )

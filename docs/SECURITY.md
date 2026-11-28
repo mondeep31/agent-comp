@@ -68,6 +68,10 @@ automated test, ⏳ open.
 | Screenshots capped at 8 MiB in the guest and 16 MiB in acd, which never trusts the announced size | ✅ | `TestScreenshotCollectsChunksAndCapsSize` |
 | Guest image bytes are served as `image/png` or `image/jpeg` with `nosniff` and a sandbox CSP | 🔶 | `api.screenshot` |
 | Chromium's managed policy turns off sign-in, sync, update checks and background networking | 🔶 | `images/profiles/desktop.sh` |
+| The live view's VNC server (x11vnc) listens on guest loopback only, starts on first use and runs as `agent`; acd reaches it through a vsock `Tunnel` whose only allowed target is `vnc`, never an address | ✅ | `display/vnc.rs`, `only_vnc_is_a_target` |
+| Live views without control are view-only in acd, not just in the viewer: it parses the viewer's RFB messages, drops key, pointer, clipboard and resize messages, and closes the session on anything it cannot parse | ✅ | `internal/rfb`, `TestFilter`, `TestLiveViewIsViewOnlyWithoutControl` |
+| Human control is a per-sandbox lock with a random holder secret, 30 s TTL and heartbeats; losing it stops input at the next message; agents' input fails with 409 while it is held | ✅ | `sandbox/control.go`, `TestControlExpiresWithoutHeartbeat` |
+| The VNC server has no password: anything inside the guest can already drive its own X display, and nothing outside the guest can reach guest loopback | ✅ | `display/vnc.rs` |
 
 ### API and ingress
 
@@ -115,7 +119,6 @@ automated test, ⏳ open.
   browser's userspace RNG state) until it reseeds. Kernel entropy is mixed in
   at restore, but process-level CSPRNGs are not. Starting the browser after
   restore instead costs about 5.6 s per sandbox on the dev host.
-- A live view (VNC over a WebSocket) for humans watching or taking over.
 - A persistent audit log of API actions per key.
 - The per-VM cgroups live under a top-level `agent-comp` cgroup instead of a
   systemd-delegated subtree.

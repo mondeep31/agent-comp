@@ -73,11 +73,15 @@ type sandbox struct {
 	stoppedAt time.Time
 	// events never changes after creation and has its own lock.
 	events *activity.Log
+	// control is a person's hold on the screen; see control.go.
+	control control
 }
 
-// view is the sandbox's Info with its latest activity. sb.mu is held.
-func (sb *sandbox) view() Info {
+// view is the sandbox's Info with its control state and latest activity.
+// sb.mu is held.
+func (m *Manager) view(sb *sandbox) Info {
 	info := sb.info
+	info.HumanControl = m.controlledLocked(sb)
 	if e, ok := sb.events.Last(); ok {
 		info.LastActivity = &e
 	}
@@ -367,7 +371,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
 	m.emit(Event{Sandbox: sb.info.ID, Owner: req.Owner, From: StateCreating, To: StateRunning, Warm: inst.Warm, Fork: p.fork != "", Elapsed: now.Sub(start)})
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	return sb.view(), nil
+	return m.view(sb), nil
 }
 
 // configure gives a freshly restored VM its own identity.
@@ -436,7 +440,7 @@ func (m *Manager) Get(owner, id string) (Info, error) {
 	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	return sb.view(), nil
+	return m.view(sb), nil
 }
 
 // List returns the owner's sandboxes, newest first.
@@ -452,7 +456,7 @@ func (m *Manager) List(owner string) []Info {
 	out := make([]Info, 0, len(mine))
 	for _, sb := range mine {
 		sb.mu.Lock()
-		out = append(out, sb.view())
+		out = append(out, m.view(sb))
 		sb.mu.Unlock()
 	}
 	slices.SortFunc(out, func(a, b Info) int { return b.CreatedAt.Compare(a.CreatedAt) })
@@ -574,7 +578,7 @@ func (m *Manager) Pause(ctx context.Context, owner, id string) (Info, error) {
 			return Info{}, err
 		}
 	}
-	return sb.view(), nil
+	return m.view(sb), nil
 }
 
 func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
@@ -593,7 +597,7 @@ func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
 	default:
 		return Info{}, fmt.Errorf("%w: sandbox is %s", ErrConflict, sb.info.State)
 	}
-	return sb.view(), nil
+	return m.view(sb), nil
 }
 
 // Delete destroys the sandbox and forgets it.
@@ -736,6 +740,7 @@ func (m *Manager) Reap(ctx context.Context) {
 		sb.mu.Lock()
 		switch sb.info.State {
 		case StateRunning, StatePaused:
+			m.expireControlLocked(sb)
 			if !now.Before(sb.info.ExpiresAt) {
 				m.stopLocked(ctx, sb, "ttl expired")
 			} else if sb.info.State == StateRunning && sb.active == 0 &&

@@ -165,6 +165,41 @@ acctl computer "$id" type '{"text": "example.com\n"}'
 acctl screenshot -o screen.png "$id"
 ```
 
+### Live view and human control
+
+People can watch a screen live and take it over. `acctl ui` does both; these
+are the endpoints behind it.
+
+| Method and path | Body | Response |
+| --- | --- | --- |
+| `GET /v1/sandboxes/{id}/vnc/ws[?control=HOLDER]` | | WebSocket: RFB (VNC) in binary frames |
+| `POST /v1/sandboxes/{id}/control` | `{"action": "take"}` | `201 {"holder", "expires_at"}` |
+| `POST /v1/sandboxes/{id}/control` | `{"action": "heartbeat", "holder"}` | `{"holder", "expires_at"}` |
+| `POST /v1/sandboxes/{id}/control` | `{"action": "release", "holder"}` | `204` |
+
+The WebSocket speaks plain RFB 3.8 with no VNC password: the API key is the
+authentication. Request the `binary` subprotocol, as noVNC does. The stream
+comes from the guest's VNC server over vsock and never touches the guest
+network.
+
+- **Watching** (no `control`): view only. acd parses what the viewer sends
+  and drops keyboard, pointer, clipboard and screen-resize messages, so a
+  modified viewer cannot type either. A watcher doesn't count as activity:
+  an idle sandbox still pauses, and the picture freezes until it resumes.
+  Connecting to a paused sandbox returns `409`.
+- **Controlling**: `take` returns a `holder` secret, valid for 30 s and
+  renewed by each `heartbeat` (send one every 10 s). Connect with
+  `?control=HOLDER` to send input. While someone holds control, agents'
+  input actions (`POST /computer` and MCP `computer_action`, except
+  `screenshot`, `zoom`, `cursor_position` and `wait`) fail with `409` and the
+  message "a person is controlling this screen". When control is released or
+  heartbeats stop, agent input works again. Only one person can hold control
+  at a time. A controlling session counts as activity.
+
+Sandbox objects carry `"human_control": true` while someone holds control,
+and the activity log records `control` events (`taken`, `released`,
+`expired`).
+
 ## Activity
 
 acd keeps each sandbox's recent activity in memory: commands, file
@@ -191,7 +226,7 @@ failed. The other fields depend on the kind:
 | `exec_exit` | `ref` (the `exec` event's `seq`), `exit_code`, `signal`, `timed_out`, `duration_ms`, `stdout_bytes`, `stderr_bytes` |
 | `file_read`, `file_write` | `path`, `size` |
 | `computer` | `action`, `coordinate` (the region for `zoom` and `screenshot`), `start_coordinate`, `text`, `text_len` |
-| `lifecycle` | `state`, `reason` |
+| `lifecycle`, `control` | `state`, `reason` |
 
 Command output is never recorded. Typed text is recorded up to 256
 characters unless the operator sets `activity.redact_text`, which keeps only

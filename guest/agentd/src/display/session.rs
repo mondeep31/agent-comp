@@ -80,6 +80,14 @@ impl Account {
     }
 }
 
+/// A command that runs as the desktop's account, with `DISPLAY` set, in its
+/// own process group: how helpers such as the VNC server start.
+pub(crate) fn desktop_command(program: &str) -> Command {
+    Account::lookup(USER)
+        .unwrap_or_else(Account::root)
+        .command(program)
+}
+
 fn parse_passwd(passwd: &str, name: &str) -> Option<Account> {
     passwd.lines().find_map(|line| {
         let f: Vec<&str> = line.split(':').collect();
@@ -253,7 +261,7 @@ fn probe(account: &Account) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn log(name: &str) -> Stdio {
+pub(crate) fn log(name: &str) -> Stdio {
     OpenOptions::new()
         .create(true)
         .append(true)

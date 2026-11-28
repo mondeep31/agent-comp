@@ -35,6 +35,7 @@ type env struct {
 	alice   *client.Client
 	bob     *client.Client
 	metrics *metrics.Metrics
+	src     *guesttest.Source
 }
 
 func setup(t *testing.T, tweak func(*config.Limits, *api.Options)) *env {
@@ -81,6 +82,7 @@ func setup(t *testing.T, tweak func(*config.Limits, *api.Options)) *env {
 		alice:   client.New(srv.URL, "ac_alice", srv.Client()),
 		bob:     client.New(srv.URL, "ac_bob", srv.Client()),
 		metrics: opts.Metrics,
+		src:     src,
 	}
 }
 

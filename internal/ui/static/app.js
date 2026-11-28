@@ -258,8 +258,8 @@ function card(sb) {
     node,
     feed,
     update(s) {
-      pill.textContent = s.state;
-      pill.className = `pill state-${s.state}`;
+      pill.textContent = s.human_control ? "person in control" : s.state;
+      pill.className = `pill state-${s.human_control ? "control" : s.state}`;
       sub.textContent = `${s.image} · ${s.vcpu} vCPU · ${s.memory_mib} MiB · started ${ago(s.created_at)} · expires ${until(s.expires_at)}`;
       if (s.last_activity) {
         const [label, text] = summarize(s.last_activity);
@@ -285,13 +285,83 @@ function showDetail(id) {
   const stage = el("div", { class: "stage" }, img, marker);
   const timeline = new Timeline(id, (e) => showMarker(e));
   const activity = el("section", { class: "panel timeline" }, el("h2", {}, "Activity"), timeline.node);
-  $view.replaceChildren(el("div", { class: "detail" }, screen, el("div", { class: "side" }, info, activity)));
+
+  const liveBtn = el("button", { type: "button", class: "btn", disabled: "" }, "Live");
+  const controlBtn = el("button", { type: "button", class: "btn", disabled: "" }, "Take control");
+  const liveState = el("span", { class: "live-state" });
+  const toolbar = el("div", { class: "toolbar" }, liveBtn, controlBtn, liveState);
+  const banner = el("div", { class: "banner", hidden: "" },
+    "You are controlling this computer. The agent's clicks and typing are paused until you release it.");
+  const liveBox = el("div", { class: "live", hidden: "" });
+  screen.append(liveBox);
+  $view.replaceChildren(el("div", { class: "detail" },
+    el("div", { class: "main" }, toolbar, banner, screen),
+    el("div", { class: "side" }, info, activity)));
 
   let feed = null;
   let timer = null;
   let stopped = false;
   let display = null;
   let markerTimer = null;
+  let live = null; // LiveView while Live is on
+  let othersControl = false;
+
+  function liveChanged(text, kind) {
+    liveState.textContent = text;
+    liveState.dataset.kind = kind;
+    const controlling = live?.controlling ?? false;
+    banner.hidden = !controlling;
+    controlBtn.textContent = controlling ? "Release control" : "Take control";
+    controlBtn.classList.toggle("danger", controlling);
+    controlBtn.disabled = !display || (!controlling && othersControl);
+  }
+
+  async function setLive(on) {
+    if (on && !live) {
+      liveBtn.disabled = true;
+      try {
+        const { LiveView } = await import("/live.js");
+        if (stopped) return;
+        live = new LiveView(id, liveBox, liveChanged);
+        live.connect();
+      } catch (e) {
+        liveState.textContent = `Live view unavailable: ${e.message}`;
+        liveBtn.disabled = false;
+        return;
+      }
+      stage.hidden = true;
+      liveBox.hidden = false;
+      feed?.setRunning(false);
+      liveBtn.disabled = false;
+    } else if (!on && live) {
+      live.close();
+      live = null;
+      liveBox.replaceChildren();
+      liveBox.hidden = true;
+      stage.hidden = false;
+      liveChanged("", "off");
+    }
+    liveBtn.classList.toggle("on", Boolean(live));
+    liveBtn.setAttribute("aria-pressed", String(Boolean(live)));
+  }
+
+  liveBtn.addEventListener("click", () => setLive(!live));
+  controlBtn.addEventListener("click", async () => {
+    controlBtn.disabled = true;
+    try {
+      if (live?.controlling) {
+        await live.releaseControl();
+      } else {
+        await setLive(true);
+        await live.takeControl();
+      }
+    } catch (e) {
+      liveState.textContent = `Could not take control: ${e.message}`;
+    }
+    liveChanged(liveState.textContent, liveState.dataset.kind ?? "off");
+  });
+  const onUnload = () => live?.close();
+  window.addEventListener("pagehide", onUnload);
 
   // showMarker points at where a screen action happened.
   function showMarker(e) {
@@ -333,13 +403,22 @@ function showDetail(id) {
       if (sb.display && !feed) {
         display = sb.display;
         stage.style.aspectRatio = `${display.width} / ${display.height}`;
+        screen.style.aspectRatio = `${display.width} / ${display.height}`;
         screen.append(stage, note);
         feed = new Feed(id, img, note, { fps: DETAIL_FPS, quality: 75 });
         feed.start();
-      } else if (!sb.display && !screen.childElementCount) {
-        screen.append("This sandbox has no screen.");
+        liveBtn.disabled = false;
+      } else if (!sb.display && !screen.querySelector(".stage")) {
+        if (!screen.dataset.headless) {
+          screen.dataset.headless = "1";
+          screen.append("This sandbox has no screen.");
+          toolbar.hidden = true;
+        }
       }
-      feed?.setRunning(sb.state === "running");
+      othersControl = sb.human_control && !(live?.controlling);
+      if (othersControl) liveState.textContent = "A person is controlling this screen.";
+      liveChanged(liveState.textContent, liveState.dataset.kind ?? "off");
+      feed?.setRunning(sb.state === "running" && !live);
     } catch (e) {
       if (stopped) return;
       if (e.status === 404) {
@@ -358,6 +437,8 @@ function showDetail(id) {
     clearTimeout(markerTimer);
     feed?.stop();
     timeline.stop();
+    live?.close();
+    window.removeEventListener("pagehide", onUnload);
   };
   refresh();
   timeline.start();
