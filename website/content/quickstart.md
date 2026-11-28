@@ -6,12 +6,15 @@ Use an existing acd service and the acctl CLI to create a sandbox, execute code,
 
 You need a reachable API endpoint, a bearer key issued by its operator, and acctl built from this repository. The server needs Linux with KVM; the client does not boot VMs locally.
 
+Download `acctl` for your machine from the [latest release](https://github.com/mondeep31/agent-comp/releases/latest) (`acctl-<version>-darwin-arm64.tar.gz` for an Apple Silicon Mac, `-linux-amd64` for Linux, and so on), or build it with `go build -o acctl ./cmd/acctl`.
+
 ```sh
-# Build the CLI for your local OS and architecture.
-go build -o acctl ./cmd/acctl
+tar -xzf acctl-*.tar.gz && mv acctl-*/acctl .
 export AC_URL=https://agents.tryfleet.app   # or your own deployment
 # Set AC_API_KEY through your secret manager or a private shell session.
 ```
+
+On macOS, a file downloaded with a browser is quarantined because `acctl` isn't signed by Apple: run `xattr -d com.apple.quarantine acctl` once (files fetched with `curl` aren't affected).
 
 `https://agents.tryfleet.app` is the project's development instance; its operator issues the keys. To run your own, follow [Deployment](deploy.html).
 

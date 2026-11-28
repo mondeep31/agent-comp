@@ -11,14 +11,66 @@ agent ──HTTPS──▶ Cloudflare edge ◀──QUIC (outbound)── cloudf
 
 ## 1. Host prerequisites
 
-- Linux with KVM (`ls -l /dev/kvm`), cgroup v2, `nft`, `ip`, `debootstrap`.
-- Firecracker and jailer v1.17 in `/usr/local/bin`.
-- `cloudflared` (Cloudflare's apt repository).
-- Go and Rust toolchains to build from source (`make build`).
+- Linux x86_64 with KVM (`ls -l /dev/kvm`) and cgroup v2: a physical server
+  or a VM with nested virtualization. Most cloud VMs don't expose KVM.
+- `nftables`, `iproute2`, `debootstrap`, `e2fsprogs`, `curl`
+  (`sudo apt install nftables iproute2 debootstrap e2fsprogs curl` on Debian or Ubuntu).
+- Firecracker and jailer v1.17 in `/usr/local/bin`, from
+  [Firecracker's releases](https://github.com/firecracker-microvm/firecracker/releases):
 
-## 2. Build and install
+  ```sh
+  v=v1.17.0
+  fc=https://github.com/firecracker-microvm/firecracker/releases/download/$v
+  curl -fsSLO $fc/firecracker-$v-x86_64.tgz
+  curl -fsSLO $fc/firecracker-$v-x86_64.tgz.sha256.txt
+  sha256sum -c firecracker-$v-x86_64.tgz.sha256.txt
+  tar -xzf firecracker-$v-x86_64.tgz
+  sudo install -m 0755 release-$v-x86_64/firecracker-$v-x86_64 /usr/local/bin/firecracker
+  sudo install -m 0755 release-$v-x86_64/jailer-$v-x86_64 /usr/local/bin/jailer
+  ```
 
-From a checkout on the host:
+- `cloudflared` (Cloudflare's apt repository), only to publish the API.
+
+## 2. Install
+
+### From a release
+
+Download the server bundle and the checksums from
+[GitHub releases](https://github.com/mondeep31/agent-comp/releases), check
+them, and install. No Go or Rust toolchain is needed:
+
+```sh
+v=v0.1.0
+base=https://github.com/mondeep31/agent-comp/releases/download/$v
+curl -fsSLO $base/agent-comp-$v-linux-amd64.tar.gz
+curl -fsSLO $base/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf agent-comp-$v-linux-amd64.tar.gz && cd agent-comp-$v-linux-amd64
+
+sudo images/build-image.sh base          # guest image, about 5 minutes
+sudo images/build-image.sh desktop       # optional: screen and Chromium, about 10 minutes
+sudo images/install-kernel.sh            # guest kernel (downloads Firecracker's CI kernel)
+sudo deploy/install.sh                   # acd, acctl and the systemd units
+sudo acctl keygen -append /etc/agent-comp/api-keys me   # prints your API key once
+sudo systemctl reload acd
+```
+
+To use the desktop image, uncomment its entry in `/etc/agent-comp/acd.yaml`
+and restart acd. Then check it end to end:
+
+```sh
+export AC_URL=http://127.0.0.1:8080 AC_API_KEY=...   # the key keygen printed
+acctl create -q | xargs -I{} acctl sh {} 'echo hello from $(hostname)'
+```
+
+On the machines you work from, take `acctl-$v-<os>-<arch>.tar.gz` from the
+same release (macOS and Linux, Intel and ARM) to drive the server, connect
+MCP clients or run `acctl ui`.
+
+### From source
+
+From a checkout on the host (needs Go, and Rust with the
+`x86_64-unknown-linux-musl` target):
 
 ```sh
 make build            # bin/acd, bin/acctl, agentd
