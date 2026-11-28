@@ -1,14 +1,10 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's new in v0.1.5**
+**What's new in v0.2.0**
 
-- **Fixed:** VMs outlived an acd crash or `kill -9` and kept holding memory. acd now kills them when it starts, using the VMs' cgroups, and paused sandboxes saved to disk are restored as before.
-
-**What's new in v0.1.4**
-
-- **Paused sandboxes survive a crash:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Idle sandboxes pause on their own, so most sandboxes nobody is using are covered. Resuming drops the save.
-- **Restart under load, measured:** with up to 32 sandboxes (5.75 GiB of guest memory) every restart restored every sandbox with its files, processes and network policy. See `docs/BENCHMARKS.md` for sizing `shutdown.timeout`.
-- **Since v0.1.2:** clean restarts keep every sandbox, user snapshots persist, and API keys rotate and revoke per name.
+- **Sandboxes outlive acd:** restarting acd, or acd crashing, no longer stops or pauses sandboxes. Their VMs run detached in their own PID namespaces, and the next acd adopts them after checking each one's pid, uid and cgroup: processes, memory, files and the guest's network connections are untouched, and only requests in flight through acd drop. A planned host reboot saves sandboxes to disk and restores them (`shutdown.mode: auto`, the default).
+- **Upgrading from v0.1.x:** the old acd checkpoints its sandboxes on the way down and v0.2.0 restores them, so even this upgrade keeps them; from then on restarts are seamless. Reinstall the systemd unit (`deploy/install.sh` does).
+- **Since v0.1.0:** user snapshots persist, paused sandboxes survive a host crash, API keys rotate and revoke per name, and VMs left by a crashed acd are cleaned up.
 
 **What's in the release**
 
