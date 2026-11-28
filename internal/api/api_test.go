@@ -318,6 +318,26 @@ func TestWriteFileLimit(t *testing.T) {
 	}
 }
 
+func TestEmptyListsAreArrays(t *testing.T) {
+	e := setup(t, nil)
+	for _, path := range []string{"/v1/sandboxes", "/v1/snapshots"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, e.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer ac_alice")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if strings.Contains(string(body), "null") || !strings.Contains(string(body), "[]") {
+			t.Errorf("%s with nothing in it = %s, want an empty array", path, body)
+		}
+	}
+}
+
 func TestSnapshots(t *testing.T) {
 	e := setup(t, nil)
 	ctx := t.Context()

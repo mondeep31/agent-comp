@@ -705,7 +705,8 @@ func capture(ctx context.Context, vm vmm.VM, dir string) (*golden.Snapshot, erro
 func (m *Manager) ListSnapshots(owner string) []SnapshotInfo {
 	m.smu.Lock()
 	defer m.smu.Unlock()
-	var out []SnapshotInfo
+	// Never nil: the API returns [] for none, not null.
+	out := []SnapshotInfo{}
 	for _, s := range m.snapshots {
 		if s.info.Owner == owner {
 			out = append(out, s.info)
