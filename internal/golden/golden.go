@@ -23,7 +23,6 @@ import (
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/guest"
-	"github.com/mondeep31/agent-comp/internal/storage"
 	"github.com/mondeep31/agent-comp/internal/vmm"
 )
 
@@ -192,10 +191,8 @@ type meta struct {
 }
 
 func paths(dir string) (vmm.SnapshotFiles, string, string) {
-	return vmm.SnapshotFiles{
-		State:  filepath.Join(dir, "vm.snap"),
-		Memory: filepath.Join(dir, "vm.mem"),
-	}, filepath.Join(dir, "overlay.ext4"), filepath.Join(dir, "meta.json")
+	s := vmm.SavedVM{Dir: dir}
+	return s.Files(), s.Overlay(), s.Path("meta.json")
 }
 
 // fingerprint changes whenever anything baked into the snapshot changes.
@@ -262,10 +259,7 @@ func (m *Manager) loadOrBuild(ctx context.Context, key Key, img Image) (*Snapsho
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".build-"+key.Shape.String()+"-")
-	if err != nil {
-		return nil, err
-	}
+	tmp := filepath.Join(filepath.Dir(dir), ".build-"+key.Shape.String()+"-"+randomHex(6))
 	defer os.RemoveAll(tmp)
 
 	if err := m.build(ctx, key, img, tmp); err != nil {
@@ -298,11 +292,6 @@ func (m *Manager) build(ctx context.Context, key Key, img Image, dir string) (er
 	ctx, cancel := context.WithTimeout(ctx, m.opts.ReadyTimeout)
 	defer cancel()
 
-	files, overlay, _ := paths(dir)
-	bootOverlay := filepath.Join(dir, "boot-overlay.ext4")
-	if err := storage.CreateExt4(ctx, bootOverlay, key.Shape.DiskMiB); err != nil {
-		return err
-	}
 	id := "golden-" + randomHex(6)
 	args := img.BootArgs
 	var netw *vmm.Network
@@ -316,7 +305,7 @@ func (m *Manager) build(ctx context.Context, key Key, img Image, dir string) (er
 
 	vm, err := m.opts.Driver.Boot(ctx, vmm.BootSpec{
 		ID: id, Kernel: img.Kernel, BootArgs: args, Machine: key.Shape.Machine(),
-		Disks: vmm.Disks{RootfsBase: img.Rootfs, Overlay: bootOverlay}, Network: netw,
+		Disks: vmm.Disks{RootfsBase: img.Rootfs, OverlayMiB: key.Shape.DiskMiB}, Network: netw,
 	})
 	if err != nil {
 		return fmt.Errorf("booting: %w", err)
@@ -348,10 +337,7 @@ func (m *Manager) build(ctx context.Context, key Key, img Image, dir string) (er
 	if err := vm.Pause(ctx); err != nil {
 		return err
 	}
-	if err := vm.Snapshot(ctx, files); err != nil {
-		return err
-	}
-	return storage.CloneFile(vm.OverlayPath(), overlay)
+	return vm.Save(ctx, vmm.SavedVM{Dir: dir}, true)
 }
 
 // Display settling: a desktop is snapshotted once two screenshots taken

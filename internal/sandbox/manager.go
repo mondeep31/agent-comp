@@ -732,24 +732,8 @@ func (m *Manager) capture(ctx context.Context, vm vmm.VM, key golden.Key, dir st
 	if err != nil {
 		return savedVM{}, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := vm.Save(ctx, vmm.SavedVM{Dir: dir}, moveOverlay); err != nil {
 		return savedVM{}, err
-	}
-	files := savedFiles(dir)
-	if err := vm.Snapshot(ctx, files.Files); err != nil {
-		return savedVM{}, err
-	}
-	if err := storage.LinkOrCopy(vm.RootfsPath(), files.Rootfs); err != nil {
-		return savedVM{}, fmt.Errorf("linking rootfs: %w", err)
-	}
-	moved := false
-	if moveOverlay {
-		moved = os.Rename(vm.OverlayPath(), files.Overlay) == nil
-	}
-	if !moved {
-		if err := storage.CloneFile(vm.OverlayPath(), files.Overlay); err != nil {
-			return savedVM{}, err
-		}
 	}
 	return savedVM{Version: metaVersion, Key: key, VMM: fp, SavedAt: m.opts.Now()}, nil
 }

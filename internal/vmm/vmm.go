@@ -48,8 +48,15 @@ type NetworkProvider interface {
 type Disks struct {
 	// RootfsBase is shared read-only between all VMs of an image.
 	RootfsBase string
-	// Overlay is the VM's private writable disk.
-	Overlay string
+	// Overlay is the source of the VM's private writable disk: for a restore,
+	// a saved VM's overlay, which the driver copies (or moves, with
+	// TakeOverlay) into the VM. Boot creates an empty disk of OverlayMiB
+	// instead.
+	Overlay    string
+	OverlayMiB int
+	// TakeOverlay moves Overlay into the VM instead of copying it, for a
+	// saved VM that is restored once and then deleted.
+	TakeOverlay bool
 	// BandwidthMiBps limits the overlay disk; 0 disables.
 	BandwidthMiBps int
 }
@@ -70,6 +77,27 @@ type SnapshotFiles struct {
 	State  string
 	Memory string
 }
+
+// SavedVM is a directory holding everything needed to restore a VM: its
+// state and memory, a copy of its writable disk and a link to the exact base
+// disk it ran on.
+type SavedVM struct {
+	Dir string
+}
+
+// Files of a saved VM.
+func (s SavedVM) Files() SnapshotFiles {
+	return SnapshotFiles{State: s.Path("vm.snap"), Memory: s.Path("vm.mem")}
+}
+
+// Overlay is the saved writable disk.
+func (s SavedVM) Overlay() string { return s.Path("overlay.ext4") }
+
+// Rootfs is the saved link to the base disk.
+func (s SavedVM) Rootfs() string { return s.Path("rootfs.ext4") }
+
+// Path names a file in the directory.
+func (s SavedVM) Path(name string) string { return s.Dir + "/" + name }
 
 // RestoreSpec describes a VM restored from a snapshot. Machine shape, kernel and
 // boot args come from the snapshot.
@@ -96,15 +124,12 @@ type VM interface {
 	ID() string
 	Pause(ctx context.Context) error
 	Resume(ctx context.Context) error
-	// Snapshot writes a full snapshot of a paused VM to dst.
-	Snapshot(ctx context.Context, dst SnapshotFiles) error
+	// Save writes a paused VM to dst.Dir, which must not exist yet: its
+	// state, memory and base disk link, and its writable disk, copied or,
+	// with takeOverlay, moved (the VM must then be stopped next).
+	Save(ctx context.Context, dst SavedVM, takeOverlay bool) error
 	// DialVsock opens a stream to a guest vsock port.
 	DialVsock(ctx context.Context, port uint32) (net.Conn, error)
-	// OverlayPath is the host path of the VM's private writable disk.
-	OverlayPath() string
-	// RootfsPath is a host path to the exact read-only base disk the VM runs
-	// on. It stays valid if the image file is later replaced.
-	RootfsPath() string
 	// Console returns the most recent serial console and VMM output.
 	Console() []byte
 	// Done is closed when the VMM process exits.

@@ -123,7 +123,7 @@ func TestSandboxEgressPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := pool.New(pool.Options{Driver: d, Snapshots: g, Network: netp, Dir: filepath.Join(dir, "vms")})
+	p, err := pool.New(pool.Options{Driver: d, Snapshots: g, Network: netp})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,22 +193,11 @@ func TestSandboxEgressPolicy(t *testing.T) {
 		if err := a.VM.Pause(ctx); err != nil {
 			t.Fatal(err)
 		}
-		saved := filepath.Join(dir, "checkpoint")
-		if err := os.MkdirAll(saved, 0o700); err != nil {
+		saved := vmm.SavedVM{Dir: filepath.Join(dir, "checkpoint")}
+		if err := a.VM.Save(ctx, saved, true); err != nil {
 			t.Fatal(err)
 		}
-		snap := &golden.Snapshot{
-			Key:     key,
-			Files:   vmm.SnapshotFiles{State: filepath.Join(saved, "vm.snap"), Memory: filepath.Join(saved, "vm.mem")},
-			Overlay: filepath.Join(saved, "overlay.ext4"),
-			Rootfs:  rootfs,
-		}
-		if err := a.VM.Snapshot(ctx, snap.Files); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(a.VM.OverlayPath(), snap.Overlay); err != nil {
-			t.Fatal(err)
-		}
+		snap := &golden.Snapshot{Key: key, Files: saved.Files(), Overlay: saved.Overlay(), Rootfs: saved.Rootfs()}
 		id := a.ID
 		if err := a.Destroy(ctx); err != nil {
 			t.Fatal(err)

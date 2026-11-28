@@ -39,7 +39,7 @@ func (v *fakeVM) Resume(context.Context) error {
 	v.paused.Store(false)
 	return nil
 }
-func (v *fakeVM) Snapshot(context.Context, vmm.SnapshotFiles) error { return nil }
+func (v *fakeVM) Save(context.Context, vmm.SavedVM, bool) error { return nil }
 
 // DialVsock answers any request with an encoded Pong frame.
 func (v *fakeVM) DialVsock(context.Context, uint32) (net.Conn, error) {
@@ -57,8 +57,6 @@ func (v *fakeVM) DialVsock(context.Context, uint32) (net.Conn, error) {
 	}()
 	return client, nil
 }
-func (v *fakeVM) OverlayPath() string   { return "" }
-func (v *fakeVM) RootfsPath() string    { return "" }
 func (v *fakeVM) Console() []byte       { return nil }
 func (v *fakeVM) Done() <-chan struct{} { return v.done }
 func (v *fakeVM) Stop(context.Context) error {
@@ -113,7 +111,6 @@ func newPool(t *testing.T, d *fakeDriver, warm int) *Pool {
 	p, err := New(Options{
 		Driver:    d,
 		Snapshots: fakeSnapshots{overlay: overlay},
-		Dir:       filepath.Join(dir, "vms"),
 		Warm:      map[golden.Key]int{key: warm},
 	})
 	if err != nil {

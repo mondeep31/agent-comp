@@ -445,10 +445,10 @@ func (a *Agent) exec(c net.Conn, r *bufio.Reader, start *agentdv1.ExecStart) {
 type VM struct {
 	IDValue string
 	Agent   *Agent
-	// Overlay is returned by OverlayPath; snapshots copy it.
+	// Overlay and Rootfs are the VM's disks; Save copies (or moves) the
+	// first and links the second.
 	Overlay string
-	// Rootfs is returned by RootfsPath; snapshots link it.
-	Rootfs string
+	Rootfs  string
 
 	mu        sync.Mutex
 	paused    bool
@@ -494,30 +494,46 @@ func (v *VM) Paused() bool {
 	return v.paused
 }
 
-func (v *VM) Snapshot(_ context.Context, files vmm.SnapshotFiles) error {
+// Save writes real files like the Firecracker driver: the state file holds
+// a token that a restore exchanges for a clone of the agent.
+func (v *VM) Save(_ context.Context, dst vmm.SavedVM, takeOverlay bool) error {
 	v.mu.Lock()
 	paused := v.paused
 	v.mu.Unlock()
 	if !paused {
 		return errors.New("guesttest: snapshot of a running vm")
 	}
+	if err := os.Mkdir(dst.Dir, 0o700); err != nil {
+		return err
+	}
 	v.mu.Lock()
 	v.snapshots++
 	v.mu.Unlock()
+	token := "no-restore"
 	if v.OnSnapshot != nil {
-		token, err := v.OnSnapshot(v.Agent.Clone())
-		if err != nil {
-			return err
-		}
-		// Like Firecracker, write real files: callers move and link them.
-		if err := os.WriteFile(files.State, []byte(token), 0o600); err != nil {
-			return err
-		}
-		if err := os.WriteFile(files.Memory, []byte("memory"), 0o600); err != nil {
+		var err error
+		if token, err = v.OnSnapshot(v.Agent.Clone()); err != nil {
 			return err
 		}
 	}
-	return nil
+	files := dst.Files()
+	if err := os.WriteFile(files.State, []byte(token), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(files.Memory, []byte("memory"), 0o600); err != nil {
+		return err
+	}
+	if err := os.Link(v.Rootfs, dst.Rootfs()); err != nil {
+		return err
+	}
+	if takeOverlay {
+		return os.Rename(v.Overlay, dst.Overlay())
+	}
+	data, err := os.ReadFile(v.Overlay)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst.Overlay(), data, 0o600) //nolint:gosec // test fake; paths come from the test's temp dirs
 }
 
 func (v *VM) DialVsock(context.Context, uint32) (net.Conn, error) {
@@ -534,8 +550,6 @@ func (v *VM) DialVsock(context.Context, uint32) (net.Conn, error) {
 	return client, nil
 }
 
-func (v *VM) OverlayPath() string   { return v.Overlay }
-func (v *VM) RootfsPath() string    { return v.Rootfs }
 func (v *VM) Console() []byte       { return nil }
 func (v *VM) Done() <-chan struct{} { return v.done }
 

@@ -16,7 +16,6 @@ import (
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/guest"
-	"github.com/mondeep31/agent-comp/internal/storage"
 	"github.com/mondeep31/agent-comp/internal/testenv"
 	"github.com/mondeep31/agent-comp/internal/vmm"
 	"github.com/mondeep31/agent-comp/internal/vmm/firecracker"
@@ -105,15 +104,11 @@ func TestAgentdInFirecracker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
-	overlay := filepath.Join(dir, "overlay.ext4")
-	if err := storage.CreateExt4(ctx, overlay, 512); err != nil {
-		t.Fatal(err)
-	}
 	machine := vmm.Machine{VCPU: 1, MemoryMiB: 256}
 	start := time.Now()
 	vm, err := d.Boot(ctx, vmm.BootSpec{
 		ID: "it-agentd", Kernel: filepath.Join(ci, "vmlinux"), BootArgs: bootArgs,
-		Machine: machine, Disks: vmm.Disks{RootfsBase: rootfs, Overlay: overlay},
+		Machine: machine, Disks: vmm.Disks{RootfsBase: rootfs, OverlayMiB: 512},
 	})
 	if err != nil {
 		t.Fatalf("Boot: %v", err)
@@ -177,15 +172,11 @@ func TestAgentdInFirecracker(t *testing.T) {
 	if err := vm.Pause(ctx); err != nil {
 		t.Fatal(err)
 	}
-	snap := vmm.SnapshotFiles{State: filepath.Join(dir, "vm.snap"), Memory: filepath.Join(dir, "vm.mem")}
-	if err := vm.Snapshot(ctx, snap); err != nil {
+	saved := vmm.SavedVM{Dir: filepath.Join(dir, "saved")}
+	if err := vm.Save(ctx, saved, true); err != nil {
 		t.Fatal(err)
 	}
-	type overlayed interface{ OverlayPath() string }
-	cloneOverlay := filepath.Join(dir, "clone.ext4")
-	if err := storage.CloneFile(vm.(overlayed).OverlayPath(), cloneOverlay); err != nil {
-		t.Fatal(err)
-	}
+	snap := saved.Files()
 	if err := vm.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +184,7 @@ func TestAgentdInFirecracker(t *testing.T) {
 	start = time.Now()
 	clone, err := d.Restore(ctx, vmm.RestoreSpec{
 		ID: "it-agentd-clone", Snapshot: snap, Machine: machine,
-		Disks: vmm.Disks{RootfsBase: rootfs, Overlay: cloneOverlay}, Resume: true,
+		Disks: vmm.Disks{RootfsBase: saved.Rootfs(), Overlay: saved.Overlay(), TakeOverlay: true}, Resume: true,
 	})
 	if err != nil {
 		t.Fatalf("Restore: %v", err)

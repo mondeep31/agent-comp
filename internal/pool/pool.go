@@ -9,15 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/guest"
-	"github.com/mondeep31/agent-comp/internal/storage"
 	"github.com/mondeep31/agent-comp/internal/vmm"
 )
 
@@ -31,8 +28,6 @@ type Options struct {
 	Snapshots Snapshots
 	// Network is nil when sandboxes have no network.
 	Network vmm.NetworkProvider
-	// Dir is scratch space for overlay copies before the driver adopts them.
-	Dir string
 	// Warm is the number of paused VMs to keep per key.
 	Warm               map[golden.Key]int
 	RefillConcurrency  int
@@ -97,9 +92,6 @@ func New(opts Options) (*Pool, error) {
 	}
 	if opts.RefillConcurrency < 1 {
 		opts.RefillConcurrency = 1
-	}
-	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
-		return nil, err
 	}
 	p := &Pool{
 		opts:    opts,
@@ -344,15 +336,6 @@ type RestoreOptions struct {
 // sandbox checkpointed across a restart.
 func (p *Pool) RestoreAs(ctx context.Context, id string, snap *golden.Snapshot, ro RestoreOptions) (inst *Instance, err error) {
 	key := snap.Key
-	overlay := filepath.Join(p.opts.Dir, id+".ext4")
-	moved := ro.TakeOverlay && os.Rename(snap.Overlay, overlay) == nil
-	if !moved {
-		if err := storage.CloneFile(snap.Overlay, overlay); err != nil {
-			return nil, fmt.Errorf("pool: cloning overlay: %w", err)
-		}
-	}
-	// The driver moves the overlay into the VM's chroot; this only matters on failure.
-	defer os.Remove(overlay)
 
 	var netw *vmm.Network
 	if p.opts.Network != nil {
@@ -371,7 +354,8 @@ func (p *Pool) RestoreAs(ctx context.Context, id string, snap *golden.Snapshot, 
 		Machine:  key.Shape.Machine(),
 		Disks: vmm.Disks{
 			RootfsBase:     snap.Rootfs,
-			Overlay:        overlay,
+			Overlay:        snap.Overlay,
+			TakeOverlay:    ro.TakeOverlay,
 			BandwidthMiBps: p.opts.DiskBandwidthMiBps,
 		},
 		Network: netw,

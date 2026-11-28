@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mondeep31/agent-comp/internal/storage"
 	"github.com/mondeep31/agent-comp/internal/testenv"
 	"github.com/mondeep31/agent-comp/internal/vmm"
 )
@@ -59,15 +58,6 @@ func newTestDriver(t *testing.T) *Driver {
 	return d
 }
 
-func (f fixture) overlay(t *testing.T, name string) string {
-	t.Helper()
-	p := filepath.Join(f.dir, name)
-	if err := storage.CreateExt4(context.Background(), p, 256); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
 func waitConsole(t *testing.T, vm vmm.VM, want string, timeout time.Duration) time.Duration {
 	t.Helper()
 	start := time.Now()
@@ -94,7 +84,7 @@ func TestBootSnapshotRestoreClones(t *testing.T) {
 		Kernel:   f.kernel,
 		BootArgs: "console=ttyS0 reboot=k panic=1 pci=off ro init=/ac-test-init",
 		Machine:  machine,
-		Disks:    vmm.Disks{RootfsBase: f.rootfs, Overlay: f.overlay(t, "golden.ext4")},
+		Disks:    vmm.Disks{RootfsBase: f.rootfs, OverlayMiB: 256},
 	})
 	if err != nil {
 		t.Fatalf("Boot: %v", err)
@@ -105,14 +95,11 @@ func TestBootSnapshotRestoreClones(t *testing.T) {
 	if err := golden.Pause(ctx); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	snap := vmm.SnapshotFiles{State: filepath.Join(f.dir, "vm.snap"), Memory: filepath.Join(f.dir, "vm.mem")}
-	if err := golden.Snapshot(ctx, snap); err != nil {
-		t.Fatalf("Snapshot: %v", err)
+	saved := vmm.SavedVM{Dir: filepath.Join(f.dir, "golden")}
+	if err := golden.Save(ctx, saved, false); err != nil {
+		t.Fatalf("Save: %v", err)
 	}
-	goldenOverlay := filepath.Join(f.dir, "golden-overlay.ext4")
-	if err := storage.CloneFile(golden.(*jailedVM).OverlayPath(), goldenOverlay); err != nil {
-		t.Fatal(err)
-	}
+	snap := saved.Files()
 	if err := golden.Stop(ctx); err != nil {
 		t.Fatalf("Stop golden: %v", err)
 	}
@@ -122,17 +109,12 @@ func TestBootSnapshotRestoreClones(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			overlay := filepath.Join(f.dir, fmt.Sprintf("clone-%d.ext4", i))
-			if err := storage.CloneFile(goldenOverlay, overlay); err != nil {
-				t.Error(err)
-				return
-			}
 			start := time.Now()
 			vm, err := d.Restore(ctx, vmm.RestoreSpec{
 				ID:       fmt.Sprintf("it-clone-%d", i),
 				Snapshot: snap,
 				Machine:  machine,
-				Disks:    vmm.Disks{RootfsBase: f.rootfs, Overlay: overlay},
+				Disks:    vmm.Disks{RootfsBase: saved.Rootfs(), Overlay: saved.Overlay()},
 				Resume:   true,
 			})
 			if err != nil {
@@ -247,16 +229,12 @@ func crashChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	overlay := filepath.Join(os.Getenv("AC_CRASH_DIR"), "crash.ext4")
-	if err := storage.CreateExt4(context.Background(), overlay, 256); err != nil {
-		t.Fatal(err)
-	}
 	vm, err := d.Boot(context.Background(), vmm.BootSpec{
 		ID:       "it-crash",
 		Kernel:   os.Getenv("AC_CRASH_KERNEL"),
 		BootArgs: "console=ttyS0 reboot=k panic=1 pci=off ro init=/ac-test-init",
 		Machine:  vmm.Machine{VCPU: 1, MemoryMiB: 128},
-		Disks:    vmm.Disks{RootfsBase: os.Getenv("AC_CRASH_ROOTFS"), Overlay: overlay},
+		Disks:    vmm.Disks{RootfsBase: os.Getenv("AC_CRASH_ROOTFS"), OverlayMiB: 256},
 	})
 	if err != nil {
 		t.Fatal(err)

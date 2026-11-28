@@ -203,7 +203,10 @@ func (d *Driver) Boot(ctx context.Context, spec vmm.BootSpec) (vmm.VM, error) {
 		chrootKernel: spec.Kernel,
 		chrootRootfs: spec.Disks.RootfsBase,
 	}
-	m, err := d.launch(ctx, spec.ID, spec.Machine, spec.Network, links, spec.Disks.Overlay)
+	if spec.Disks.OverlayMiB <= 0 {
+		return nil, errors.New("firecracker: boot needs Disks.OverlayMiB")
+	}
+	m, err := d.launch(ctx, spec.ID, spec.Machine, spec.Network, links, overlaySource{sizeMiB: spec.Disks.OverlayMiB})
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +255,8 @@ func (d *Driver) Restore(ctx context.Context, spec vmm.RestoreSpec) (vmm.VM, err
 		chrootMemory:   spec.Snapshot.Memory,
 		chrootRootfs:   spec.Disks.RootfsBase,
 	}
-	m, err := d.launch(ctx, spec.ID, spec.Machine, spec.Network, links, spec.Disks.Overlay)
+	src := overlaySource{path: spec.Disks.Overlay, take: spec.Disks.TakeOverlay}
+	m, err := d.launch(ctx, spec.ID, spec.Machine, spec.Network, links, src)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +272,14 @@ func (d *Driver) Restore(ctx context.Context, spec vmm.RestoreSpec) (vmm.VM, err
 	return m, nil
 }
 
+// overlaySource says where a VM's writable disk comes from: a new empty disk
+// of sizeMiB, or a copy (or, with take, the file itself) of path.
+type overlaySource struct {
+	path    string
+	take    bool
+	sizeMiB int
+}
+
 // launch prepares the chroot, starts jailer and waits for the API socket.
 func (d *Driver) launch(
 	ctx context.Context,
@@ -275,7 +287,7 @@ func (d *Driver) launch(
 	machine vmm.Machine,
 	network *vmm.Network,
 	links map[string]string,
-	overlay string,
+	overlay overlaySource,
 ) (*jailedVM, error) {
 	if !idPattern.MatchString(id) {
 		return nil, fmt.Errorf("firecracker: invalid vm id %q", id)
@@ -302,7 +314,7 @@ func (d *Driver) launch(
 		done:    make(chan struct{}),
 	}
 
-	if err := m.prepareRoot(uid, links, overlay); err != nil {
+	if err := m.prepareRoot(ctx, uid, links, overlay); err != nil {
 		m.cleanupAfterSetupError(err)
 		return nil, err
 	}
@@ -349,7 +361,7 @@ func (d *Driver) launch(
 	return m, nil
 }
 
-func (m *jailedVM) prepareRoot(uid int, links map[string]string, overlay string) error {
+func (m *jailedVM) prepareRoot(ctx context.Context, uid int, links map[string]string, overlay overlaySource) error {
 	if err := os.RemoveAll(m.jailDir); err != nil {
 		return err
 	}
@@ -365,11 +377,16 @@ func (m *jailedVM) prepareRoot(uid int, links map[string]string, overlay string)
 		}
 	}
 	dst := filepath.Join(m.root, chrootOverlay)
-	if err := os.Rename(overlay, dst); err != nil {
-		if err := storage.CloneFile(overlay, dst); err != nil {
+	switch {
+	case overlay.path == "":
+		if err := storage.CreateExt4(ctx, dst, overlay.sizeMiB); err != nil {
+			return err
+		}
+	case overlay.take && os.Rename(overlay.path, dst) == nil:
+	default:
+		if err := storage.CloneFile(overlay.path, dst); err != nil {
 			return fmt.Errorf("placing overlay: %w", err)
 		}
-		_ = os.Remove(overlay)
 	}
 	return os.Chown(dst, uid, uid)
 }
@@ -450,7 +467,25 @@ func (m *jailedVM) Resume(ctx context.Context) error {
 	return m.api.patch(ctx, "/vm", vmState{State: "Resumed"})
 }
 
-func (m *jailedVM) Snapshot(ctx context.Context, dst vmm.SnapshotFiles) error {
+// Save writes the paused VM to dst.Dir; see vmm.VM.
+func (m *jailedVM) Save(ctx context.Context, dst vmm.SavedVM, takeOverlay bool) error {
+	if err := os.Mkdir(dst.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := m.snapshot(ctx, dst.Files()); err != nil {
+		return err
+	}
+	if err := storage.LinkOrCopy(filepath.Join(m.root, chrootRootfs), dst.Rootfs()); err != nil {
+		return fmt.Errorf("linking rootfs: %w", err)
+	}
+	src := filepath.Join(m.root, chrootOverlay)
+	if takeOverlay && os.Rename(src, dst.Overlay()) == nil {
+		return os.Chown(dst.Overlay(), 0, 0)
+	}
+	return storage.CloneFile(src, dst.Overlay())
+}
+
+func (m *jailedVM) snapshot(ctx context.Context, dst vmm.SnapshotFiles) error {
 	if err := m.running(); err != nil {
 		return err
 	}
@@ -479,16 +514,6 @@ func (m *jailedVM) Snapshot(ctx context.Context, dst vmm.SnapshotFiles) error {
 		}
 	}
 	return nil
-}
-
-// OverlayPath is the host path of the VM's writable disk while it runs.
-func (m *jailedVM) OverlayPath() string {
-	return filepath.Join(m.root, chrootOverlay)
-}
-
-// RootfsPath is the base disk's hard link inside the chroot.
-func (m *jailedVM) RootfsPath() string {
-	return filepath.Join(m.root, chrootRootfs)
 }
 
 func (m *jailedVM) DialVsock(ctx context.Context, port uint32) (net.Conn, error) {

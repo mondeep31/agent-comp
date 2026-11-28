@@ -98,7 +98,7 @@ func TestGoldenAndPool(t *testing.T) {
 
 	t.Run("warm", func(t *testing.T) {
 		p, err := pool.New(pool.Options{
-			Driver: d, Snapshots: g, Dir: filepath.Join(dir, "vms-warm"),
+			Driver: d, Snapshots: g,
 			Warm: map[golden.Key]int{key: 2}, RefillConcurrency: 2,
 		})
 		if err != nil {
@@ -122,7 +122,7 @@ func TestGoldenAndPool(t *testing.T) {
 	})
 
 	t.Run("on-demand", func(t *testing.T) {
-		p, err := pool.New(pool.Options{Driver: d, Snapshots: g, Dir: filepath.Join(dir, "vms-cold")})
+		p, err := pool.New(pool.Options{Driver: d, Snapshots: g})
 		if err != nil {
 			t.Fatal(err)
 		}

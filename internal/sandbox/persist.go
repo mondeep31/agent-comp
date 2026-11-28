@@ -45,14 +45,8 @@ type snapshotMeta struct {
 }
 
 func savedFiles(dir string) *golden.Snapshot {
-	return &golden.Snapshot{
-		Files: vmm.SnapshotFiles{
-			State:  filepath.Join(dir, stateFile),
-			Memory: filepath.Join(dir, memoryFile),
-		},
-		Overlay: filepath.Join(dir, overlayFile),
-		Rootfs:  filepath.Join(dir, rootfsFile),
-	}
+	s := vmm.SavedVM{Dir: dir}
+	return &golden.Snapshot{Files: s.Files(), Overlay: s.Overlay(), Rootfs: s.Rootfs()}
 }
 
 // vmmFingerprint identifies the configured Firecracker binary. An empty

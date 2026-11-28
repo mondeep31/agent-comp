@@ -118,7 +118,6 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		Driver:             driver,
 		Snapshots:          snapshots,
 		Network:            netProvider,
-		Dir:                filepath.Join(cfg.DataDir, "pool"),
 		Warm:               warm,
 		RefillConcurrency:  cfg.Pool.RefillConcurrency,
 		DiskBandwidthMiBps: cfg.Limits.DiskBandwidthMiBps,
