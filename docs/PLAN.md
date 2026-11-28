@@ -4,6 +4,8 @@ Build a Go control plane plus a Rust in-VM guest agent that gives agents isolate
 
 Shared memory for all agents: innernet project `agent-comp` (see "Shared memory: innernet").
 
+This is the original implementation plan, kept for its context and decisions. Its checkboxes are historical: every task below has shipped. For the current state, see `website/content/roadmap.md` (published as "Status & next steps"). Later work, such as the watch UI (`acctl ui`, the activity log and the live view with human takeover), is described in `docs/API.md` and `website/content/ui.md`.
+
 ## Tasks
 
 - [ ] `verify-host`: Finish host setup on ubuntu@comp-agents (KVM, x86_64, kernel 6.8, cgroups v2, nested virt, 4 vCPU, 15 GiB confirmed). Add `ubuntu` to the kvm group, install Firecracker and jailer, boot the quickstart microVM, and time cold boot plus snapshot restore as the baseline.

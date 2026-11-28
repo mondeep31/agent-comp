@@ -26,9 +26,9 @@ make audit
 
 ## CI and releases
 
-GitHub-hosted CI runs language checks, builds, protobuf checks, and dependency audits. A dedicated self-hosted KVM runner executes integration tests on trusted main commits and manual dispatches. Version tags trigger release artifacts and checksums.
+The workflows in `.github/workflows` (CI, KVM integration, release and documentation) have been commented out since 16 November 2026, so nothing runs on push: run `make remote-lint remote-test` and `make remote-integration` yourself. Restored, they would run language checks, builds, protobuf checks and dependency audits on GitHub-hosted runners, integration tests on a self-hosted KVM runner, and release artifacts on version tags.
 
-The source repository remains private because its integration runner has privileged host access. Documentation publishing must not require changing repository visibility.
+The integration runner has privileged access to its host. The repository is public, so before restoring `integration.yml`, require approval for workflows from outside contributors, or keep that runner unregistered.
 
 ## Shared project memory
 
@@ -45,4 +45,4 @@ python3 website/build.py
 python3 -m http.server 4173 --directory website/dist
 ```
 
-Edit the original docs for references or `website/content` for guides, then rebuild. Publish `website/dist` to static hosting.
+Edit the original docs for references or `website/content` for guides, then rebuild. Publish `website/dist` to static hosting. With `docs.yml` commented out, the GitHub Pages site is not updated on push.

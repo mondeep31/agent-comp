@@ -8,6 +8,7 @@ Your agent asks for a computer. The control plane takes a prepared VM from the w
 
 - **Start building:** [Create your first sandbox](quickstart.html).
 - **Connect an agent:** [Configure MCP](mcp.html) over HTTP or stdio.
+- **Watch it work:** [Open the watch UI](ui.html).
 - **Integrate directly:** [Explore the HTTP and WebSocket API](api.html).
 - **Run the platform:** [Deploy on a Linux KVM host](deploy.html).
 
@@ -19,6 +20,8 @@ Your agent asks for a computer. The control plane takes a prepared VM from the w
 | HTTP + WebSocket | Applications, file transfer, and streaming commands |
 | MCP tools | Agents that create computers, run commands, and manage files |
 
+And one for people: **`acctl ui`**, a local web page to watch agents work. It has live screens, a timeline of every command, file and click, and a live view where you can take over the mouse and keyboard. See [Watching agents](ui.html).
+
 ## Built for a fresh start
 
 The Go control plane manages lifecycle, authentication, quotas, snapshots, and networking. A small Rust agent inside each VM handles commands and files over vsock. Firecracker and its jailer provide the VM boundary.
@@ -27,6 +30,6 @@ The warm-pool benchmark reached **9.7 ms p50** to a configured guest on the deve
 
 ## Project status
 
-The core v1 implementation is complete and running on a development host. This is a single-host Linux platform. Sandboxes are headless by default, and the optional `desktop` image gives agents a screen with a browser for computer use. Production readiness, durable user snapshots, a live human view of desktops, and a multi-host scheduler are not implied by that milestone.
+The core v1 implementation is complete and serves agents at `https://agents.tryfleet.app` from a development host. This is a single-host Linux platform. Sandboxes are headless by default, and the optional `desktop` image gives agents a screen with a browser for computer use, which people can watch live and take over. Production readiness, durable user snapshots and a multi-host scheduler are not implied by that milestone.
 
-The next priorities are a stable API hostname, individual agent credentials, and the remaining security hardening. [Read the status and next steps](roadmap.html).
+The next priorities are individual agent credentials, the remaining security hardening, and production hardware. [Read the status and next steps](roadmap.html).

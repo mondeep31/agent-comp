@@ -5,7 +5,8 @@ Every `/v1` request needs `Authorization: Bearer <key>`. Keys come from
 no key can see another key's resources (they get `404`). Each key is
 rate-limited (`limits.requests_per_second` / `request_burst`).
 
-`GET /healthz` is unauthenticated.
+`GET /healthz` is unauthenticated, and so is `GET /`, which returns a short
+JSON description of the service with links to these docs.
 
 ## Errors
 

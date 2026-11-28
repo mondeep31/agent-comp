@@ -106,6 +106,7 @@ network, `-race`) and `make test-rust-x11`.
 | dev-nested-comp-agents | Keystroke to pixels in Chromium's address bar, deployed acd, first / later keystrokes | ~0.5 s / 130-180 ms |
 | dev-nested-comp-agents | Screenshot of a paused desktop (auto-resume included) | 75 ms |
 | dev-nested-comp-agents | Fork a desktop from a user snapshot | 578 ms |
+| dev-nested-comp-agents | Live view: WebSocket to RFB ServerInit, first viewer (starts x11vnc in the guest) | 290 ms (one run, `TestDesktopImage`) |
 | dev-nested-comp-agents | Host memory per desktop, idle in the pool (private / RSS) | ~26 / ~125 MiB |
 | dev-nested-comp-agents | Host memory per desktop in use (private / RSS) | ~82-86 / ~290-315 MiB |
 

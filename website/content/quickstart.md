@@ -9,11 +9,11 @@ You need a reachable API endpoint, a bearer key issued by its operator, and acct
 ```sh
 # Build the CLI for your local OS and architecture.
 go build -o acctl ./cmd/acctl
-export AC_URL=https://computers.example.com
+export AC_URL=https://agents.tryfleet.app   # or your own deployment
 # Set AC_API_KEY through your secret manager or a private shell session.
 ```
 
-The example hostname is a placeholder. A named production endpoint has not yet been provisioned for this project.
+`https://agents.tryfleet.app` is the project's development instance; its operator issues the keys. To run your own, follow [Deployment](deploy.html).
 
 ## Create and run
 
@@ -25,6 +25,14 @@ echo 'print(2+2)' | ./acctl put "$id" - /work/main.py
 ```
 
 Each API key owns its own resources. Other keys cannot enumerate or access your sandbox.
+
+## Watch it
+
+```sh
+./acctl ui
+```
+
+opens a local page with every sandbox your key owns, a live activity timeline, and, for desktop sandboxes, the screen, a smooth live view and the option to take control. See [Watching agents](ui.html).
 
 ## Clean up
 

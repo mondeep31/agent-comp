@@ -3,7 +3,7 @@
 `acctl ui` opens a local web page with a live view of every sandbox your API key owns. You can see what your agents are doing without touching their computers.
 
 ```sh
-export AC_URL=https://computers.example.com
+export AC_URL=https://agents.tryfleet.app   # or your own deployment
 # AC_API_KEY comes from your secret manager or a private shell session.
 acctl ui
 ```

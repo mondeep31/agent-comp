@@ -1,28 +1,25 @@
 # Status & next steps
 
-Status snapshot: **3 November 2026**. This page combines the repository's implemented behavior with the latest innernet handoff. It is a development milestone, not a production-readiness certification.
+Status snapshot: **28 November 2026**. This page combines the repository's implemented behavior with the latest innernet handoff. It is a development milestone, not a production-readiness certification.
 
 ## What is implemented
 
 The v1 implementation stages have shipped: Firecracker driver, Rust guest agent, golden snapshots and warm pool, isolated networking, authenticated lifecycle APIs, WebSocket execution, MCP, images, hardening controls, and CI/release pipelines.
 
-The development service runs with the Ubuntu 24.04 base image, networking enabled, and a pool of four. CI and KVM integration were green at the handoff. The existing implementation-plan checkboxes are historical and do not reflect that completed state.
+Since then:
 
-## 1. Establish a stable API endpoint
+- **Watching agents** shipped in three stages: `acctl ui` with live screens (screenshots that never wake a paused sandbox), a per-sandbox activity log with a streaming events API and timeline, and a live VNC view with human takeover that locks out agent input. See [Watching agents](ui.html).
+- **A stable endpoint** is live at `https://agents.tryfleet.app`, through a named Cloudflare tunnel with a root-only token. The long smoke test passes through it: auth, create, WebSocket exec, egress denial, `pip install`, uploads, a silent 130-second command and MCP. Metrics stay private.
 
-**Needs:** an operator-selected domain on Cloudflare.
+The development service runs with the Ubuntu 24.04 base image, networking enabled, and a pool of four. Lint, unit tests and KVM integration tests (including a real live-view session) pass on the development host. The GitHub Actions workflows have been commented out since 16 November, so CI does not run on push and the documentation site is not republished automatically. The existing implementation-plan checkboxes are historical and do not reflect the completed state.
 
-Create a named Cloudflare tunnel and route its public hostname to the loopback API. Install its token as a root-only systemd credential, then run the long API smoke test through that hostname. Keep metrics private.
-
-**Done when:** authentication, create, file operations, egress denial, MCP, and a silent 130-second WebSocket command pass through the permanent URL. See [Deployment](deploy.html).
-
-## 2. Issue credentials per agent
+## 1. Issue credentials per agent
 
 Replace shared development credentials with named API keys for each agent or tenant. Names determine resource ownership. Reload acd to apply key changes without dropping VMs, and establish revocation and rotation procedures.
 
 **Done when:** each agent has its own secret delivery path and ownership isolation is verified using different keys.
 
-## 3. Close the security backlog
+## 2. Close the security backlog
 
 These are remaining tasks, not existing guarantees:
 
@@ -38,7 +35,7 @@ These are remaining tasks, not existing guarantees:
 
 The priority order above is a documentation recommendation. [Security & isolation](security.html) distinguishes tested controls from implemented controls that still lack automated coverage.
 
-## 4. Validate production capacity
+## 3. Validate production capacity
 
 Choose production hardware and measure restore latency, concurrency, density, resource exhaustion, and long-duration behavior there. Every current published benchmark is from nested virtualization on the development host. No bare-metal SLO or production density has been established.
 

@@ -3,8 +3,10 @@
 Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM: a full Linux machine with hardware-level isolation, created from a memory snapshot in tens of milliseconds.
 
 - `acd`: Go daemon. Runs the microVMs, the warm pool, networking, and the REST/WebSocket and MCP APIs.
-- `acctl`: Go CLI for the API.
-- `agentd`: Rust guest agent (PID 1 in every microVM). Serves exec and file operations over vsock.
+- `acctl`: Go CLI for the API, the stdio MCP bridge, and `acctl ui`, a local web page for watching agents: live screens, an activity timeline, and a live view where a person can take control.
+- `agentd`: Rust guest agent (PID 1 in every microVM). Serves exec, file, screen and live-view operations over vsock.
+
+Agents connect over MCP or the HTTP/WebSocket API; a deployment of this repository serves the development instance at `https://agents.tryfleet.app`.
 
 Documentation: [agent-comp docs](https://mondeep31.github.io/agent-comp/).
 

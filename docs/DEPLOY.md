@@ -23,6 +23,7 @@ From a checkout on the host:
 ```sh
 make build            # bin/acd, bin/acctl, agentd
 make image            # /var/lib/agent-comp/images/{vmlinux,base.ext4} (sudo)
+make image-desktop    # optional: desktop.ext4, a screen with Chromium and the live view (sudo)
 sudo deploy/install.sh
 ```
 
