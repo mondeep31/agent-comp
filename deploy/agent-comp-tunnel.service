@@ -10,7 +10,12 @@ Type=simple
 # reaches cloudflared as a systemd credential, never in argv or the
 # environment.
 LoadCredential=tunnel-token:/etc/agent-comp/tunnel-token
-ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel --metrics 127.0.0.1:9465 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
+# --url is the origin for tunnels created with the cloudflared CLI; a tunnel
+# whose public hostnames are set in the dashboard uses those instead. Either
+# way only the API is published: never the metrics port. --config /dev/null
+# keeps it from reading /etc/cloudflared, which may belong to other tunnels
+# on the same host.
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate --config /dev/null tunnel --metrics 127.0.0.1:9465 --url http://127.0.0.1:8080 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
 Restart=always
 RestartSec=5s
 

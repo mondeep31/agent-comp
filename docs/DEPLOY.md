@@ -64,6 +64,26 @@ You need a domain on Cloudflare.
    sudo deploy/install.sh                    # enables agent-comp-tunnel.service
    ```
 
+### Or from the cloudflared CLI
+
+On a host already logged in with `cloudflared tunnel login`:
+
+```sh
+cloudflared tunnel create agent-comp
+cloudflared tunnel token agent-comp | sudo install -m 0600 /dev/stdin /etc/agent-comp/tunnel-token
+sudo deploy/install.sh
+```
+
+Then add a DNS record in the Cloudflare dashboard: a **CNAME** with the
+hostname you want (e.g. `agents`) pointing at `<tunnel-id>.cfargotunnel.com`,
+**proxied**. A specific record takes precedence over a wildcard such as
+`*.example.com`. Avoid `cloudflared tunnel route dns` unless the host's
+login is for that same zone: it adds records to the login's zone.
+
+The unit sends everything the tunnel receives to `http://127.0.0.1:8080`
+(`--url`), and runs with `--config /dev/null` so it never picks up
+`/etc/cloudflared/config.yml` from other tunnels on the same host.
+
 `agent-comp-tunnel.service` runs cloudflared as a dynamic user and receives
 the token as a systemd credential, so it is never in the unit file, the
 process arguments or the environment.
