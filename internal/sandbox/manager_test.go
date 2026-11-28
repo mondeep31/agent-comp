@@ -251,6 +251,47 @@ func TestScreenshotAndComputer(t *testing.T) {
 	}
 }
 
+func TestObserveDoesNotWakeOrKeepAlive(t *testing.T) {
+	f := newDesktopFixture(t)
+	ctx := t.Context()
+	desk, err := f.m.Create(ctx, sandbox.CreateRequest{Owner: "alice", Image: "desktop", IdleTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := f.m.Get("alice", desk.ID)
+
+	// Watching every 30 s for two minutes must not count as activity.
+	for range 4 {
+		f.clock.Advance(30 * time.Second)
+		if _, err := f.m.Screenshot(ctx, "alice", desk.ID, sandbox.ScreenshotOptions{Observe: true}); err != nil {
+			if errors.Is(err, sandbox.ErrConflict) {
+				break // already paused by the reaper below
+			}
+			t.Fatal(err)
+		}
+		if got, _ := f.m.Get("alice", desk.ID); !got.LastActiveAt.Equal(before.LastActiveAt) {
+			t.Fatalf("observe moved last_active_at to %v", got.LastActiveAt)
+		}
+		f.m.Reap(ctx)
+	}
+	if got, _ := f.m.Get("alice", desk.ID); got.State != sandbox.StatePaused {
+		t.Fatalf("state = %s, want paused despite watching", got.State)
+	}
+
+	// A paused sandbox stays paused when watched.
+	_, err = f.m.Screenshot(ctx, "alice", desk.ID, sandbox.ScreenshotOptions{Observe: true})
+	if !errors.Is(err, sandbox.ErrConflict) {
+		t.Fatalf("observe paused: %v", err)
+	}
+	if got, _ := f.m.Get("alice", desk.ID); got.State != sandbox.StatePaused || !f.src.VMs()[0].Paused() {
+		t.Fatalf("watching resumed the sandbox: %s", got.State)
+	}
+	// Other owners still cannot see it.
+	if _, err := f.m.Screenshot(ctx, "bob", desk.ID, sandbox.ScreenshotOptions{Observe: true}); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("bob: %v", err)
+	}
+}
+
 func TestDisplayNotReadyIsUnavailable(t *testing.T) {
 	f := newDesktopFixture(t)
 	desk, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", Image: "desktop"})

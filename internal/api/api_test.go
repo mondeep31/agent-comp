@@ -382,3 +382,40 @@ func TestScreenAPI(t *testing.T) {
 		t.Fatalf("bad region: %v", err)
 	}
 }
+
+func TestObservedScreenshot(t *testing.T) {
+	e := setup(t, nil)
+	ctx := t.Context()
+	desk, err := e.alice.Create(ctx, &api.CreateSandboxRequest{Image: "desktop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.alice.Screenshot(ctx, desk.ID, sandbox.ScreenshotOptions{Observe: true, Format: "jpeg"}); err != nil {
+		t.Fatalf("observe running: %v", err)
+	}
+	if _, err := e.alice.Pause(ctx, desk.ID); err != nil {
+		t.Fatal(err)
+	}
+	var ce *client.Error
+	_, err = e.alice.Screenshot(ctx, desk.ID, sandbox.ScreenshotOptions{Observe: true})
+	if !errors.As(err, &ce) || ce.Status != http.StatusConflict {
+		t.Fatalf("observe paused: %v", err)
+	}
+	if got, err := e.alice.Get(ctx, desk.ID); err != nil || got.State != sandbox.StatePaused {
+		t.Fatalf("watching resumed the sandbox: %+v, %v", got, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.srv.URL+"/v1/sandboxes/"+desk.ID+"/screenshot?observe=maybe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer ac_alice")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("observe=maybe: %d", resp.StatusCode)
+	}
+}

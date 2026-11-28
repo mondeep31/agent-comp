@@ -177,10 +177,19 @@ func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 }
 
 // screenshot serves the sandbox's screen as an image. Query: format (png or
-// jpeg), quality (1-100) and region (x0,y0,x1,y1).
+// jpeg), quality (1-100), region (x0,y0,x1,y1) and observe (1 or true: watch
+// without resuming a paused sandbox or counting as activity).
 func (s *Server) screenshot(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	opts := sandbox.ScreenshotOptions{Format: q.Get("format")}
+	switch q.Get("observe") {
+	case "", "0", "false":
+	case "1", "true":
+		opts.Observe = true
+	default:
+		s.fail(w, r, fmt.Errorf("%w: observe must be true or false", sandbox.ErrInvalid))
+		return
+	}
 	if v := q.Get("quality"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {

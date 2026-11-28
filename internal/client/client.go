@@ -308,6 +308,9 @@ func (c *Client) Screenshot(ctx context.Context, id string, opts sandbox.Screens
 		}
 		q.Set("region", strings.Join(parts, ","))
 	}
+	if opts.Observe {
+		q.Set("observe", "1")
+	}
 	resp, err := c.do(ctx, http.MethodGet, sb(id, "/screenshot"), q, nil, "")
 	if err != nil {
 		return nil, err

@@ -460,6 +460,28 @@ func (m *Manager) Use(ctx context.Context, owner, id string) (c *guest.Client, d
 	}), nil
 }
 
+// Observe is Use for watchers: it never resumes a paused sandbox and never
+// counts as activity, so watching a screen cannot keep a sandbox awake. It
+// still holds the sandbox active for the call, so the reaper cannot pause the
+// VM under an in-flight read. A sandbox that is not running is ErrConflict.
+func (m *Manager) Observe(_ context.Context, owner, id string) (c *guest.Client, done func(), err error) {
+	sb, err := m.lookup(owner, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	sb.mu.Lock()
+	defer sb.mu.Unlock()
+	if sb.info.State != StateRunning {
+		return nil, nil, fmt.Errorf("%w: sandbox is %s", ErrConflict, sb.info.State)
+	}
+	sb.active++
+	return sb.inst.Guest, sync.OnceFunc(func() {
+		sb.mu.Lock()
+		sb.active--
+		sb.mu.Unlock()
+	}), nil
+}
+
 func (m *Manager) resumeLocked(ctx context.Context, sb *sandbox, reason string) error {
 	if err := sb.inst.VM.Resume(ctx); err != nil {
 		m.stopLocked(context.WithoutCancel(ctx), sb, "resume failed: "+err.Error())

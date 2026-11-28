@@ -124,12 +124,16 @@ still starting (or restarting after a crash) they return `503`.
 
 | Method and path | Body | Response |
 | --- | --- | --- |
-| `GET /v1/sandboxes/{id}/screenshot[?format=png\|jpeg][&quality=1-100][&region=x0,y0,x1,y1]` | | Image bytes |
+| `GET /v1/sandboxes/{id}/screenshot[?format=png\|jpeg][&quality=1-100][&region=x0,y0,x1,y1][&observe=1]` | | Image bytes |
 | `POST /v1/sandboxes/{id}/computer` | Action | `{"cursor_x", "cursor_y", "image"?}` |
 
 A screenshot is `image/png` (default) or `image/jpeg`, with
 `X-Screen-Width` and `X-Screen-Height` headers. JPEG is about half the
 latency of PNG for the same screen.
+
+`observe=1` is for watchers, such as `acctl ui`. The screenshot doesn't count
+as activity, so watching never keeps a sandbox from pausing when idle. A
+paused sandbox returns `409` instead of being resumed.
 
 An Action uses the computer-use vocabulary agents already speak, so a
 model's tool call can be forwarded as is:

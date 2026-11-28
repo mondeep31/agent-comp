@@ -63,6 +63,10 @@ type ScreenshotOptions struct {
 	Quality int
 	// Region is [x0, y0, x1, y1]; nil captures the whole screen.
 	Region []int
+	// Observe takes the screenshot as a watcher (see Manager.Observe): it
+	// fails with ErrConflict instead of resuming a paused sandbox and does not
+	// count as activity.
+	Observe bool
 }
 
 // Image is an encoded screenshot.
@@ -126,7 +130,11 @@ func (m *Manager) Screenshot(ctx context.Context, owner, id string, opts Screens
 	if err != nil {
 		return nil, err
 	}
-	c, done, err := m.Use(ctx, owner, id)
+	use := m.Use
+	if opts.Observe {
+		use = m.Observe
+	}
+	c, done, err := use(ctx, owner, id)
 	if err != nil {
 		return nil, err
 	}

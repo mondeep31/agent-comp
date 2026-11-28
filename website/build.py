@@ -12,6 +12,7 @@ PAGES = [
     ('quickstart', 'Quickstart', 'Start here', ROOT/'content/quickstart.md'),
     ('architecture', 'Architecture', 'Concepts', ROOT/'content/architecture.md'),
     ('lifecycle', 'Lifecycle & snapshots', 'Concepts', ROOT/'content/lifecycle.md'),
+    ('ui', 'Watching agents', 'Concepts', ROOT/'content/ui.md'),
     ('api', 'HTTP & WebSocket API', 'Reference', REPO/'docs/API.md'),
     ('mcp', 'MCP tools', 'Reference', REPO/'docs/MCP.md'),
     ('configuration', 'Configuration', 'Reference', ROOT/'content/configuration.md'),

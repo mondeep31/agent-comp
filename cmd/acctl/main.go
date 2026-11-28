@@ -66,6 +66,10 @@ Snapshots:
 MCP:
   mcp                           serve the computer tools over stdio, backed by the API
 
+Watching:
+  ui [-addr 127.0.0.1:PORT] [-no-open]
+                                open a local web UI with live screens of your sandboxes
+
   version
 `
 
@@ -126,6 +130,8 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	case "keygen":
 		return keygen(args)
+	case "ui":
+		return serveUI(ctx, args)
 	}
 
 	c, err := newClient()
