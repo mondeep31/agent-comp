@@ -53,10 +53,20 @@ exec chromium \
   --start-maximized --window-position=0,0 \
   --user-data-dir="$HOME/.config/chromium" about:blank
 X
-  # Ready once Chromium has mapped a window.
+  # Ready once Chromium has a window and has handled input once. The first
+  # keystrokes into a fresh Chromium are slow (the omnibox loads its
+  # providers), so do that here, before the golden snapshot, and leave the
+  # browser as it was: address bar reverted, focus back on the page.
   cat >"$root/etc/agent-comp/desktop/ready" <<'X'
 #!/bin/sh
-exec xdotool search --onlyvisible --class chromium >/dev/null
+xdotool search --onlyvisible --class chromium >/dev/null || exit 1
+[ -e /tmp/.agent-comp-warmed ] && exit 0
+xdotool key --delay 100 ctrl+l type --delay 50 'warm'
+sleep 1
+xdotool key --delay 100 Escape Escape
+xdotool mousemove 640 400 click 1 mousemove 0 0
+sleep 1
+touch /tmp/.agent-comp-warmed
 X
   chmod 0755 "$root/etc/agent-comp/desktop/session" "$root/etc/agent-comp/desktop/ready"
 
