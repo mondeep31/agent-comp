@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.3 (2026-11-29)
+
 - **Added:** `acctl keys` lists API keys by name and a short ID (a digest prefix), and `acctl revoke -id ID` or `-name NAME -all` removes them. A name may now have several keys, so keys rotate without downtime. `acctl keygen -o FILE` writes the new token to a root-only file instead of stdout.
 - **Added:** when a name's last key is revoked, the next key reload (or start) stops its sandboxes with `stop_reason: "api key revoked"` and deletes its snapshots.
 - **Docs:** issuing, rotating and revoking keys, and checking Cloudflare's Browser Integrity Check.

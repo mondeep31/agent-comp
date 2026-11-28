@@ -1,11 +1,10 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's new in v0.1.2**
+**What's new in v0.1.3**
 
-- **Restarts keep sandboxes:** on shutdown acd checkpoints every running or paused sandbox to disk and restores it on the next start with the same ID, state, files, memory, background processes and activity log (`shutdown.mode: checkpoint`, the default). Requests and connections in flight drop; a crash or host reboot still loses running sandboxes.
-- **Snapshots persist:** user snapshots are kept on disk across restarts.
-- **Fixed:** a fork of a sandbox that had used the network lost egress for about 30 seconds.
-- **Upgrading from v0.1.1 or earlier** stops the sandboxes running at the time, once: the older binary cannot checkpoint. Reinstall `deploy/acd.service` for its longer stop timeout (`deploy/install.sh` does).
+- **Per-agent keys:** a key name can hold several keys, so keys rotate without downtime. `acctl keys` lists them by a short ID, `acctl revoke` removes one key or every key of a name, and `acctl keygen -o FILE` writes a new token to a root-only file.
+- **Revocation cleans up:** when a name's last key is revoked, the next reload stops its sandboxes (`stop_reason: "api key revoked"`) and deletes its snapshots.
+- **Since v0.1.2:** sandboxes survive acd restarts (checkpointed on shutdown, restored on start) and user snapshots persist on disk.
 
 **What's in the release**
 
