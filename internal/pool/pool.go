@@ -270,23 +270,49 @@ func (p *Pool) prewarm(ctx context.Context, key golden.Key) (*Instance, error) {
 	return inst, nil
 }
 
-// warmDisplay faults in the guest memory behind the screen (X server,
-// encoder, input path) so a pooled desktop answers its first screenshot fast.
-// The pointer move is a no-op: it moves to where the pointer already is.
+// warmDisplay faults in the guest memory behind the screen so a pooled
+// desktop responds at once: the X server, encoder and input path, and the
+// apps' event handling and painting. Without it the first keystroke on a new
+// desktop took 1-2 s to show on the dev host, later ones ~180 ms. The input
+// is harmless: the pointer moves across the screen and back, and Shift is
+// tapped.
 func warmDisplay(ctx context.Context, g *guest.Client) error {
-	if _, err := g.WaitDisplay(ctx); err != nil {
+	d, err := g.WaitDisplay(ctx)
+	if err != nil {
 		return err
 	}
-	if _, _, err := g.Screenshot(ctx, &agentdv1.Screenshot{Format: agentdv1.ImageFormat_IMAGE_FORMAT_PNG}); err != nil {
+	if _, _, err := g.Screenshot(ctx, &agentdv1.Screenshot{Format: agentdv1.ImageFormat_IMAGE_FORMAT_JPEG}); err != nil {
 		return fmt.Errorf("warming screenshot: %w", err)
 	}
 	res, err := g.Input(ctx, &agentdv1.Input{})
 	if err != nil {
 		return fmt.Errorf("warming input: %w", err)
 	}
-	move := &agentdv1.InputEvent{Kind: &agentdv1.InputEvent_Move{Move: &agentdv1.PointerMove{X: res.GetCursorX(), Y: res.GetCursorY()}}}
-	if _, err := g.Input(ctx, &agentdv1.Input{Events: []*agentdv1.InputEvent{move}}); err != nil {
+	move := func(x, y int32) *agentdv1.InputEvent {
+		return &agentdv1.InputEvent{Kind: &agentdv1.InputEvent_Move{Move: &agentdv1.PointerMove{X: x, Y: y}}}
+	}
+	w, h := int32(d.GetWidth()), int32(d.GetHeight()) //nolint:gosec // screen sizes are small
+	events := []*agentdv1.InputEvent{}
+	for i := int32(1); i <= 4; i++ {
+		events = append(events, move(w*i/5, h*i/5),
+			&agentdv1.InputEvent{Kind: &agentdv1.InputEvent_Delay{Delay: &agentdv1.Delay{Ms: 50}}})
+	}
+	events = append(events,
+		&agentdv1.InputEvent{Kind: &agentdv1.InputEvent_Key{Key: &agentdv1.Key{Keys: "shift"}}},
+		move(res.GetCursorX(), res.GetCursorY()))
+	if _, err := g.Input(ctx, &agentdv1.Input{Events: events}); err != nil {
 		return fmt.Errorf("warming input: %w", err)
+	}
+	// Let the apps finish reacting before the VM is paused.
+	for range 3 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(300 * time.Millisecond):
+		}
+		if _, _, err := g.Screenshot(ctx, &agentdv1.Screenshot{Format: agentdv1.ImageFormat_IMAGE_FORMAT_JPEG}); err != nil {
+			return fmt.Errorf("warming screenshot: %w", err)
+		}
 	}
 	return nil
 }
