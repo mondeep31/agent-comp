@@ -20,6 +20,8 @@ PACKAGES=(
   x11vnc
   chromium chromium-sandbox
   fonts-dejavu-core fonts-liberation
+  # Chinese, Japanese and Korean text, and emoji, so pages don't show boxes
+  fonts-noto-cjk fonts-noto-color-emoji
 )
 
 write_sources() {
