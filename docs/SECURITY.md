@@ -100,6 +100,8 @@ automated test, ⏳ open.
 | Package manifest recorded per image build | 🔶 | `base.manifest` |
 | Dependency vulnerability and license checks (`make audit`) on every push and weekly | ✅ | `.github/workflows/ci.yml` |
 | CI actions pinned by commit SHA, read-only `GITHUB_TOKEN` by default, no persisted checkout credentials, Dependabot for actions, Go and Cargo | 🔶 | `.github/` |
+| Checkpoints and user snapshots (guest memory and disks) live in root-only 0700 directories under `data_dir`; checkpoints are deleted once restored, and records carry key names, never keys | ✅ | `sandbox.Checkpoint`, `TestCheckpointRestoresSandboxes` |
+| A restored sandbox gets a new network namespace with the same egress policy | ✅ | `TestSandboxEgressPolicy` |
 | No self-hosted CI runner: nothing from GitHub can run code on the KVM host; integration tests run over SSH | ✅ | `docs/DEPLOY.md` |
 
 ## Open items

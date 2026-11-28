@@ -43,7 +43,7 @@ opens a local page with every sandbox your key owns, a live activity timeline, a
 ./acctl rm "$id"
 ```
 
-Sandboxes also stop when their TTL expires. Idle sandboxes pause and resume automatically when you next use them. Neither mechanism makes files durable across a daemon restart.
+Sandboxes also stop when their TTL expires. Idle sandboxes pause and resume automatically when you next use them. A clean daemon restart keeps sandboxes; a crash or host reboot does not, so keep important files elsewhere.
 
 ## Choose your next path
 

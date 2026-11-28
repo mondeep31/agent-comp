@@ -28,7 +28,9 @@ The fork gets its own hostname, clock, and entropy configuration. Snapshot owner
 
 ## Restart behavior
 
-**Restarting acd destroys running sandboxes and user snapshots.** Export important files before a restart. Golden image snapshots are cached on disk and can be reused after their fingerprint is checked; that cache does not preserve user work.
+**Restarting acd keeps running and paused sandboxes and user snapshots.** On shutdown acd saves each sandbox to disk (`shutdown.mode: checkpoint`, the default) and restores it on the next start under the same ID and state, with its files, memory, background processes and activity log. Commands, WebSockets and VNC sessions in flight at the restart are dropped, as are the guest's open TCP connections; retry them. The TTL keeps counting while acd is down.
+
+A crash or host reboot still loses running sandboxes; user snapshots survive it. Export files that must outlive the sandbox. With `shutdown.mode: destroy`, a restart stops every sandbox.
 
 ## Long-running commands
 

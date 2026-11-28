@@ -90,11 +90,22 @@ activity:
   max_events: 1000
   # true records only the length of text typed on a screen, not the text.
   redact_text: false
+
+# What happens to sandboxes when acd stops (systemctl restart, upgrades).
+# checkpoint saves each one to data_dir/checkpoints (its memory, disk and
+# activity) and restores it on the next start with the same id; destroy
+# stops them all. A crash or host reboot still loses running sandboxes.
+shutdown:
+  mode: checkpoint
+  # Sandboxes not saved within this are destroyed. Keep it below the unit's
+  # TimeoutStopSec.
+  timeout: 2m
+  concurrency: 2
 ```
 
 ## Operational behavior
 
-Key reload uses SIGHUP (`systemctl reload acd`). Configuration changes requiring a service restart also terminate live sandboxes and user snapshots. The installer preserves existing configuration files, so review new defaults when upgrading.
+Key reload uses SIGHUP (`systemctl reload acd`). A restart for a configuration change checkpoints live sandboxes and restores them afterwards (`shutdown.mode`); a checkpointed sandbox whose image was removed from the configuration is dropped. User snapshots survive restarts. The installer preserves existing configuration files, so review new defaults when upgrading.
 
 ## Activity log
 

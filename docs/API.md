@@ -66,6 +66,11 @@ A sandbox is `running`, `paused` or `stopped`. It pauses after
 resumes it transparently. At `expires_at` it stops; stopped sandboxes are
 listed (with `stop_reason`) for 10 minutes.
 
+Across an acd restart, running and paused sandboxes keep their id and state
+(see Restarting in DEPLOY.md). Their activity log gains a `lifecycle` event
+with reason `restored after acd restart`; requests and streams in flight at
+the restart fail and should be retried.
+
 ## Commands
 
 `POST /v1/sandboxes/{id}/exec` runs a command to completion:
@@ -248,7 +253,7 @@ acctl events -f "$id"    # and keep following
 
 A snapshot captures a sandbox's memory and disk. `POST /v1/sandboxes` with
 `from_snapshot` forks it: the fork resumes exactly where the source was, with
-its own hostname, clock and entropy. Snapshots do not survive an acd restart.
+its own hostname, clock and entropy. Snapshots survive acd restarts.
 
 | Method and path | Response |
 | --- | --- |

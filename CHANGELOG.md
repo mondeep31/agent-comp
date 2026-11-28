@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Added:** sandboxes survive an acd restart. On SIGTERM acd checkpoints every running or paused sandbox to `data_dir/checkpoints` and restores it on the next start with the same id, state, files, memory, processes and activity log (`shutdown.mode: checkpoint`, the default; `destroy` keeps the old behaviour). In-flight requests and connections drop; a crash or host reboot still loses running sandboxes.
+- **Added:** user snapshots are kept on disk and survive restarts. Snapshots written by a different Firecracker binary are dropped with a warning.
+- **Fixed:** a fork of a sandbox that had used the network lost egress for about 30 seconds, because each sandbox's gateway had a random MAC address that the restored guest's ARP cache did not match.
+- **Changed:** the systemd unit's `TimeoutStopSec` is 150 s, to leave time for checkpoints.
+
 ## v0.1.1 (2026-11-29)
 
 - **Fixed:** `GET /v1/snapshots` returns `[]` instead of `null` when a key has no snapshots.

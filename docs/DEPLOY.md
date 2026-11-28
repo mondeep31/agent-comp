@@ -221,7 +221,30 @@ uid ranges, so they run safely next to the production acd.
 | Upgrade | `git pull && make build && sudo deploy/install.sh` |
 | Tunnel status | `systemctl status agent-comp-tunnel`, `curl -s 127.0.0.1:9465/ready` |
 
-Restarting acd destroys all sandboxes and user snapshots: in v1 they live
-only as long as the process. Golden snapshots are kept. Changing an image or its boot args
-changes the golden fingerprint, and acd rebuilds that golden snapshot on the
-next start.
+### Restarting
+
+Restarting acd keeps sandboxes and snapshots. With `shutdown.mode:
+checkpoint` (the default), acd pauses every running or paused sandbox on
+SIGTERM and saves its memory, disk and activity log to
+`data_dir/checkpoints`. On the next start it restores each one under the
+same id, owner, state, TTL and metadata, before the warm pool refills.
+
+- What survives: files, memory, background processes, environment and
+  hostname, the activity log (event cursors stay valid) and every user
+  snapshot.
+- What does not: in-flight commands, exec and event WebSockets, live VNC
+  sessions, human control of a screen, and the guest's own open TCP
+  connections. Clients reconnect. The guest's clock is reset on restore.
+- The TTL keeps running while acd is down; the idle timer restarts.
+- A sandbox that cannot be saved within `shutdown.timeout`, or that does
+  not fit on disk (checkpoints need about each sandbox's memory in free
+  space; overlays are moved, not copied), is stopped as before.
+- A crash, `kill -9` or a host reboot still loses running sandboxes. User
+  snapshots survive those too.
+- Upgrading Firecracker invalidates checkpoints and snapshots it did not
+  write; acd drops them with a warning.
+
+`shutdown.mode: destroy` stops every sandbox on shutdown instead. Golden
+snapshots are kept either way. Changing an image or its boot args changes
+the golden fingerprint, and acd rebuilds that golden snapshot on the next
+start. Sandboxes and snapshots keep the image they were created from.
