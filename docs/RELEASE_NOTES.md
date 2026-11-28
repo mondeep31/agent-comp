@@ -1,10 +1,10 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's new in v0.1.3**
+**What's new in v0.1.4**
 
-- **Per-agent keys:** a key name can hold several keys, so keys rotate without downtime. `acctl keys` lists them by a short ID, `acctl revoke` removes one key or every key of a name, and `acctl keygen -o FILE` writes a new token to a root-only file.
-- **Revocation cleans up:** when a name's last key is revoked, the next reload stops its sandboxes (`stop_reason: "api key revoked"`) and deletes its snapshots.
-- **Since v0.1.2:** sandboxes survive acd restarts (checkpointed on shutdown, restored on start) and user snapshots persist on disk.
+- **Paused sandboxes survive a crash:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Idle sandboxes pause on their own, so most sandboxes nobody is using are covered. Resuming drops the save.
+- **Restart under load, measured:** with up to 32 sandboxes (5.75 GiB of guest memory) every restart restored every sandbox with its files, processes and network policy. See `docs/BENCHMARKS.md` for sizing `shutdown.timeout`.
+- **Since v0.1.2:** clean restarts keep every sandbox, user snapshots persist, and API keys rotate and revoke per name.
 
 **What's in the release**
 

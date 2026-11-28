@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.4 (2026-11-29)
+
 - **Added:** a sandbox that stays paused for `shutdown.checkpoint_paused_after` (default 1m) is saved to disk with its VM kept, so a crash, `kill -9` or host reboot brings it back paused. Resuming drops the save. A clean shutdown reuses it instead of saving the sandbox again.
 - **Tests:** the restart integration test runs with networking on and checks egress and the deny rules after restore; network tests remove their nftables tables. `scripts/host/restart-bench.sh` times restarts with many live sandboxes.
 
