@@ -102,6 +102,9 @@ type VM interface {
 	DialVsock(ctx context.Context, port uint32) (net.Conn, error)
 	// OverlayPath is the host path of the VM's private writable disk.
 	OverlayPath() string
+	// RootfsPath is a host path to the exact read-only base disk the VM runs
+	// on. It stays valid if the image file is later replaced.
+	RootfsPath() string
 	// Console returns the most recent serial console and VMM output.
 	Console() []byte
 	// Done is closed when the VMM process exits.

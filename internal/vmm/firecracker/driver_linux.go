@@ -459,6 +459,11 @@ func (m *jailedVM) OverlayPath() string {
 	return filepath.Join(m.root, chrootOverlay)
 }
 
+// RootfsPath is the base disk's hard link inside the chroot.
+func (m *jailedVM) RootfsPath() string {
+	return filepath.Join(m.root, chrootRootfs)
+}
+
 func (m *jailedVM) DialVsock(ctx context.Context, port uint32) (net.Conn, error) {
 	if err := m.running(); err != nil {
 		return nil, err

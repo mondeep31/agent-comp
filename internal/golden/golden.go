@@ -205,7 +205,28 @@ func (m *Manager) fingerprint(key Key, img Image) (string, error) {
 	if m.opts.Network != nil {
 		fmt.Fprintf(h, "net %s\n", m.opts.Network.KernelArgs())
 	}
-	for _, p := range []string{img.Kernel, img.Rootfs, m.opts.FirecrackerBin} {
+	stamps, err := fileStamps(img.Kernel, img.Rootfs, m.opts.FirecrackerBin)
+	if err != nil {
+		return "", err
+	}
+	h.Write([]byte(stamps))
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// FileFingerprint identifies files by path, size and modification time, so it
+// changes when any of them is replaced. Empty paths are skipped.
+func FileFingerprint(paths ...string) (string, error) {
+	stamps, err := fileStamps(paths...)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(stamps))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func fileStamps(paths ...string) (string, error) {
+	var b strings.Builder
+	for _, p := range paths {
 		if p == "" {
 			continue
 		}
@@ -213,9 +234,9 @@ func (m *Manager) fingerprint(key Key, img Image) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(h, "%s %d %d\n", p, st.Size(), st.ModTime().UnixNano())
+		fmt.Fprintf(&b, "%s %d %d\n", p, st.Size(), st.ModTime().UnixNano())
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return b.String(), nil
 }
 
 func (m *Manager) loadOrBuild(ctx context.Context, key Key, img Image) (*Snapshot, error) {

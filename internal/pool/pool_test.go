@@ -58,6 +58,7 @@ func (v *fakeVM) DialVsock(context.Context, uint32) (net.Conn, error) {
 	return client, nil
 }
 func (v *fakeVM) OverlayPath() string   { return "" }
+func (v *fakeVM) RootfsPath() string    { return "" }
 func (v *fakeVM) Console() []byte       { return nil }
 func (v *fakeVM) Done() <-chan struct{} { return v.done }
 func (v *fakeVM) Stop(context.Context) error {

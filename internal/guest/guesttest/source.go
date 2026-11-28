@@ -12,7 +12,6 @@ import (
 
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/pool"
-	"github.com/mondeep31/agent-comp/internal/vmm"
 )
 
 // Source is a fake sandbox.VMSource. Restores from a snapshot get a copy of
@@ -43,12 +42,19 @@ func (s *Source) newVM(key golden.Key, agent *Agent) (*pool.Instance, error) {
 	if err := os.WriteFile(overlay, []byte("overlay"), 0o600); err != nil {
 		return nil, err
 	}
+	rootfs := filepath.Join(s.Dir, id+".rootfs")
+	if err := os.WriteFile(rootfs, []byte("rootfs"), 0o400); err != nil {
+		return nil, err
+	}
 	vm := NewVM(id, agent)
 	vm.Overlay = overlay
-	vm.OnSnapshot = func(files vmm.SnapshotFiles, clone *Agent) {
+	vm.Rootfs = rootfs
+	vm.OnSnapshot = func(clone *Agent) (string, error) {
+		token := fmt.Sprintf("state-%d", s.n.Add(1))
 		s.mu.Lock()
-		s.states[files.State] = clone
+		s.states[token] = clone
 		s.mu.Unlock()
+		return token, nil
 	}
 	s.mu.Lock()
 	s.vms = append(s.vms, vm)
@@ -65,8 +71,12 @@ func (s *Source) Acquire(_ context.Context, key golden.Key) (*pool.Instance, err
 }
 
 func (s *Source) Restore(_ context.Context, snap *golden.Snapshot) (*pool.Instance, error) {
+	token, err := os.ReadFile(snap.Files.State)
+	if err != nil {
+		return nil, fmt.Errorf("guesttest: reading snapshot: %w", err)
+	}
 	s.mu.Lock()
-	agent := s.states[snap.Files.State]
+	agent := s.states[string(token)]
 	s.mu.Unlock()
 	if agent == nil {
 		return nil, fmt.Errorf("guesttest: unknown snapshot %s", snap.Files.State)

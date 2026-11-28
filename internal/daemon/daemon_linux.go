@@ -130,15 +130,16 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	vms.Start(ctx)
 
 	d.manager, err = sandbox.New(sandbox.Options{
-		Source:       vms,
-		Images:       specs,
-		DefaultImage: cfg.Images[0].Name,
-		Defaults:     cfg.Sandbox,
-		Limits:       cfg.Limits,
-		Activity:     cfg.Activity,
-		SnapshotDir:  filepath.Join(cfg.DataDir, "snapshots"),
-		Logger:       log,
-		Events:       d.metrics.SandboxEvent,
+		Source:         vms,
+		Images:         specs,
+		DefaultImage:   cfg.Images[0].Name,
+		Defaults:       cfg.Sandbox,
+		Limits:         cfg.Limits,
+		Activity:       cfg.Activity,
+		SnapshotDir:    filepath.Join(cfg.DataDir, "snapshots"),
+		FirecrackerBin: fc.Binary,
+		Logger:         log,
+		Events:         d.metrics.SandboxEvent,
 	})
 	if err != nil {
 		_ = vms.Close(ctx)

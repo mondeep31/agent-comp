@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"maps"
 	"net"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -446,13 +447,16 @@ type VM struct {
 	Agent   *Agent
 	// Overlay is returned by OverlayPath; snapshots copy it.
 	Overlay string
+	// Rootfs is returned by RootfsPath; snapshots link it.
+	Rootfs string
 
 	mu      sync.Mutex
 	paused  bool
 	stopped bool
 	done    chan struct{}
-	// SnapshotAgent receives a clone of the agent on Snapshot, for forks.
-	OnSnapshot func(files vmm.SnapshotFiles, agent *Agent)
+	// OnSnapshot receives a clone of the agent on Snapshot and returns a
+	// token, written as the state file, that a restore exchanges for it.
+	OnSnapshot func(agent *Agent) (token string, err error)
 }
 
 func NewVM(id string, agent *Agent) *VM {
@@ -497,7 +501,17 @@ func (v *VM) Snapshot(_ context.Context, files vmm.SnapshotFiles) error {
 		return errors.New("guesttest: snapshot of a running vm")
 	}
 	if v.OnSnapshot != nil {
-		v.OnSnapshot(files, v.Agent.Clone())
+		token, err := v.OnSnapshot(v.Agent.Clone())
+		if err != nil {
+			return err
+		}
+		// Like Firecracker, write real files: callers move and link them.
+		if err := os.WriteFile(files.State, []byte(token), 0o600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(files.Memory, []byte("memory"), 0o600); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -517,6 +531,7 @@ func (v *VM) DialVsock(context.Context, uint32) (net.Conn, error) {
 }
 
 func (v *VM) OverlayPath() string   { return v.Overlay }
+func (v *VM) RootfsPath() string    { return v.Rootfs }
 func (v *VM) Console() []byte       { return nil }
 func (v *VM) Done() <-chan struct{} { return v.done }
 

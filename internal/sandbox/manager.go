@@ -43,10 +43,12 @@ type Options struct {
 	Limits   config.Limits
 	// Activity sizes each sandbox's activity log; zero values take defaults.
 	Activity config.Activity
-	// SnapshotDir holds user snapshots. It is wiped at startup: sandboxes and
-	// snapshots do not survive an acd restart in v1.
+	// SnapshotDir holds user snapshots, which survive restarts.
 	SnapshotDir string
-	Logger      *slog.Logger
+	// FirecrackerBin is fingerprinted into saved VMs: they only restore in
+	// the VMM that wrote them. Empty in tests.
+	FirecrackerBin string
+	Logger         *slog.Logger
 	// Events receives lifecycle events; nil disables them.
 	Events func(Event)
 	// Now is for tests.
@@ -130,19 +132,17 @@ func New(opts Options) (*Manager, error) {
 	if _, ok := opts.Images[opts.DefaultImage]; !ok {
 		return nil, fmt.Errorf("sandbox: default image %q is not configured", opts.DefaultImage)
 	}
-	if err := os.RemoveAll(opts.SnapshotDir); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(opts.SnapshotDir, 0o700); err != nil {
-		return nil, err
-	}
-	return &Manager{
+	m := &Manager{
 		opts:      opts,
 		log:       opts.Logger.With("component", "sandbox"),
 		sandboxes: map[string]*sandbox{},
 		snapshots: map[string]*userSnapshot{},
 		pending:   map[string]int{},
-	}, nil
+	}
+	if err := m.loadSnapshots(); err != nil {
+		return nil, fmt.Errorf("sandbox: loading snapshots: %w", err)
+	}
+	return m, nil
 }
 
 // Limits exposes the configured limits to adapters.
@@ -658,7 +658,21 @@ func (m *Manager) Snapshot(ctx context.Context, owner, id string) (SnapshotInfo,
 	}
 	snapID := "snap-" + randomHex(8)
 	dir := filepath.Join(m.opts.SnapshotDir, snapID)
-	snap, err := capture(ctx, vm, dir)
+	info := SnapshotInfo{
+		ID: snapID, Owner: owner, Sandbox: id, Image: sb.inst.Key.Image,
+		VCPU: sb.inst.Key.Shape.VCPU, MemoryMiB: sb.inst.Key.Shape.MemoryMiB, DiskMiB: sb.inst.Key.Shape.DiskMiB,
+		CreatedAt: m.opts.Now(),
+	}
+	// The capture goes to a hidden directory and is renamed into place once
+	// complete, so a crash midway never leaves a half-written snapshot.
+	tmp := filepath.Join(m.opts.SnapshotDir, ".tmp-"+snapID)
+	snap, err := m.capture(ctx, vm, sb.inst.Key, tmp, false)
+	if err == nil {
+		err = writeJSON(filepath.Join(tmp, metaFile), snapshotMeta{savedVM: snap, Info: info})
+	}
+	if err == nil {
+		err = os.Rename(tmp, dir)
+	}
 	if wasRunning {
 		if rerr := vm.Resume(ctx); rerr != nil {
 			m.stopLocked(context.WithoutCancel(ctx), sb, "resume after snapshot failed: "+rerr.Error())
@@ -668,17 +682,13 @@ func (m *Manager) Snapshot(ctx context.Context, owner, id string) (SnapshotInfo,
 		}
 	}
 	if err != nil {
+		_ = os.RemoveAll(tmp)
 		_ = os.RemoveAll(dir)
 		return SnapshotInfo{}, fmt.Errorf("snapshot: %w", err)
 	}
-	snap.Key = sb.inst.Key
-	snap.Rootfs = m.opts.Images[snap.Key.Image].Rootfs
-
-	us := &userSnapshot{dir: dir, snap: snap, info: SnapshotInfo{
-		ID: snapID, Owner: owner, Sandbox: id, Image: snap.Key.Image,
-		VCPU: snap.Key.Shape.VCPU, MemoryMiB: snap.Key.Shape.MemoryMiB, DiskMiB: snap.Key.Shape.DiskMiB,
-		CreatedAt: m.opts.Now(),
-	}}
+	files := savedFiles(dir)
+	files.Key, files.BuiltAt = snap.Key, snap.SavedAt
+	us := &userSnapshot{dir: dir, snap: files, info: info}
 	m.smu.Lock()
 	m.snapshots[snapID] = us
 	m.smu.Unlock()
@@ -687,19 +697,35 @@ func (m *Manager) Snapshot(ctx context.Context, owner, id string) (SnapshotInfo,
 	return us.info, nil
 }
 
-func capture(ctx context.Context, vm vmm.VM, dir string) (*golden.Snapshot, error) {
+// capture saves a paused VM to dir: its state, memory, overlay and a link to
+// its base disk. moveOverlay takes the overlay instead of copying it, for a VM
+// that is about to be destroyed; ext4 has no reflinks, so a copy of a large
+// overlay is the slow part of a capture.
+func (m *Manager) capture(ctx context.Context, vm vmm.VM, key golden.Key, dir string, moveOverlay bool) (savedVM, error) {
+	fp, err := m.vmmFingerprint()
+	if err != nil {
+		return savedVM{}, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return savedVM{}, err
 	}
-	files := vmm.SnapshotFiles{State: filepath.Join(dir, "vm.snap"), Memory: filepath.Join(dir, "vm.mem")}
-	if err := vm.Snapshot(ctx, files); err != nil {
-		return nil, err
+	files := savedFiles(dir)
+	if err := vm.Snapshot(ctx, files.Files); err != nil {
+		return savedVM{}, err
 	}
-	overlay := filepath.Join(dir, "overlay.ext4")
-	if err := storage.CloneFile(vm.OverlayPath(), overlay); err != nil {
-		return nil, err
+	if err := storage.LinkOrCopy(vm.RootfsPath(), files.Rootfs); err != nil {
+		return savedVM{}, fmt.Errorf("linking rootfs: %w", err)
 	}
-	return &golden.Snapshot{Files: files, Overlay: overlay, BuiltAt: time.Now()}, nil
+	moved := false
+	if moveOverlay {
+		moved = os.Rename(vm.OverlayPath(), files.Overlay) == nil
+	}
+	if !moved {
+		if err := storage.CloneFile(vm.OverlayPath(), files.Overlay); err != nil {
+			return savedVM{}, err
+		}
+	}
+	return savedVM{Version: metaVersion, Key: key, VMM: fp, SavedAt: m.opts.Now()}, nil
 }
 
 func (m *Manager) ListSnapshots(owner string) []SnapshotInfo {
@@ -795,16 +821,13 @@ func (m *Manager) Stats() map[State]int {
 	return out
 }
 
-// Close destroys every sandbox and snapshot.
+// Close destroys every sandbox. User snapshots stay on disk.
 func (m *Manager) Close(ctx context.Context) {
 	m.mu.Lock()
 	m.closed = true
 	all := slices.Collect(maps.Values(m.sandboxes))
 	m.sandboxes = map[string]*sandbox{}
 	m.mu.Unlock()
-	m.smu.Lock()
-	m.snapshots = map[string]*userSnapshot{}
-	m.smu.Unlock()
 	var wg sync.WaitGroup
 	for _, sb := range all {
 		wg.Go(func() {
@@ -816,7 +839,6 @@ func (m *Manager) Close(ctx context.Context) {
 		})
 	}
 	wg.Wait()
-	_ = os.RemoveAll(m.opts.SnapshotDir)
 }
 
 func randomHex(n int) string {

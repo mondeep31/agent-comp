@@ -3,7 +3,9 @@ package sandbox_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -37,8 +39,22 @@ type fixture struct {
 	m      *sandbox.Manager
 	src    *guesttest.Source
 	clock  *clock
+	opts   sandbox.Options
 	mu     sync.Mutex
 	events []sandbox.Event
+}
+
+// restart closes the manager with close and starts a new one on the same
+// directories and fake VMs, like an acd restart.
+func (f *fixture) restart(t *testing.T, close func(*sandbox.Manager)) {
+	t.Helper()
+	close(f.m)
+	m, err := sandbox.New(f.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close(context.Background()) })
+	f.m = m
 }
 
 func (f *fixture) Events() []sandbox.Event {
@@ -69,6 +85,7 @@ func newFixture(t *testing.T, tweak func(*sandbox.Options)) *fixture {
 	if tweak != nil {
 		tweak(&opts)
 	}
+	f.opts = opts
 	m, err := sandbox.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -596,5 +613,126 @@ func TestCloseStopsEverything(t *testing.T) {
 	}
 	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"}); !errors.Is(err, sandbox.ErrClosed) {
 		t.Fatalf("Create after Close: %v", err)
+	}
+}
+
+func writeFile(t *testing.T, m *sandbox.Manager, owner, id, path, data string) {
+	t.Helper()
+	c, done, err := m.Use(t.Context(), owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if _, err := c.WriteFile(t.Context(), &agentdv1.WriteFile{Path: path}, bytes.NewReader([]byte(data))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, m *sandbox.Manager, owner, id, path string) string {
+	t.Helper()
+	c, done, err := m.Use(t.Context(), owner, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	var buf bytes.Buffer
+	if _, err := c.ReadFile(t.Context(), path, 0, &buf); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+func TestSnapshotsSurviveRestart(t *testing.T) {
+	f := newFixture(t, nil)
+	src, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, f.m, "alice", src.ID, "/work/state", "v1")
+	snap, err := f.m.Snapshot(t.Context(), "alice", src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
+
+	got := f.m.ListSnapshots("alice")
+	if len(got) != 1 || got[0] != snap {
+		t.Fatalf("snapshots after restart = %+v, want [%+v]", got, snap)
+	}
+	if n := len(f.m.ListSnapshots("bob")); n != 0 {
+		t.Fatalf("bob sees %d snapshots", n)
+	}
+	fork, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice", FromSnapshot: snap.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, f.m, "alice", fork.ID, "/work/state"); got != "v1" {
+		t.Fatalf("forked file = %q", got)
+	}
+	if err := f.m.DeleteSnapshot("alice", snap.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
+	if n := len(f.m.ListSnapshots("alice")); n != 0 {
+		t.Fatalf("deleted snapshot came back: %d", n)
+	}
+}
+
+func TestUnusableSnapshotsAreDropped(t *testing.T) {
+	f := newFixture(t, nil)
+	var ids []string
+	for range 4 {
+		sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := f.m.Snapshot(t.Context(), "alice", sb.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, snap.ID)
+	}
+	dir := f.opts.SnapshotDir
+	// 0 keeps working. 1 loses its memory file, 2 has a corrupt meta.json and
+	// 3 was written by another firecracker; an interrupted capture is left too.
+	if err := os.Remove(filepath.Join(dir, ids[1], "vm.mem")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ids[2], "meta.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(dir, ids[3], "meta.json")
+	data, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var md map[string]any
+	if err := json.Unmarshal(data, &md); err != nil {
+		t.Fatal(err)
+	}
+	md["vmm"] = "other"
+	if data, err = json.Marshal(md); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meta, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".tmp-snap-0123"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
+
+	got := f.m.ListSnapshots("alice")
+	if len(got) != 1 || got[0].ID != ids[0] {
+		t.Fatalf("snapshots = %+v, want only %s", got, ids[0])
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != ids[0] {
+		t.Fatalf("snapshot dir holds %v, want only %s", entries, ids[0])
 	}
 }
