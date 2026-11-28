@@ -1,5 +1,9 @@
 # agent-comp
 
+[![ci](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml/badge.svg)](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml)
+[![docs](https://github.com/mondeep31/agent-comp/actions/workflows/docs.yml/badge.svg)](https://mondeep31.github.io/agent-comp/)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM: a full Linux machine with hardware-level isolation, created from a memory snapshot in tens of milliseconds.
 
 - `acd`: Go daemon. Runs the microVMs, the warm pool, networking, and the REST/WebSocket and MCP APIs.
@@ -45,3 +49,9 @@ make remote-integration  # KVM integration tests on the dev host
 Host prerequisites (installed on `comp-agents`): Firecracker and jailer, Go, Rust with the `x86_64-unknown-linux-musl` target, `buf`, `protoc-gen-go`, `golangci-lint`, `protobuf-compiler`, `musl-tools`.
 
 Regenerate protobuf code with `make remote-proto` and copy `gen/` back, or run `make proto` anywhere `buf` and `protoc-gen-go` are installed.
+
+## License
+
+Apache-2.0, see [`LICENSE`](LICENSE). The vendored noVNC viewer in
+`internal/ui/static/vendor/novnc` keeps its own licences (MPL-2.0 for the
+noVNC core, MIT for pako).
