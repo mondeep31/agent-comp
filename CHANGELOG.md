@@ -1,0 +1,21 @@
+# Changelog
+
+## Unreleased
+
+- **Fixed:** `GET /v1/snapshots` returns `[]` instead of `null` when a key has no snapshots.
+- **Added:** `scripts/test/client-e2e.sh`, an end-to-end test of one `acctl` binary against a live server (CLI, snapshot and fork, desktop actions, MCP over stdio, `acctl ui`), for macOS and Linux.
+- **Added:** a CI job on native Linux arm64 that runs the client-side test suites and checks the released `acctl`.
+- **Docs:** Cloudflare's Browser Integrity Check rejects Python's `urllib` User-Agent (error 1010), and how to turn it off for the API hostname.
+
+## v0.1.0 (2026-11-28)
+
+First release.
+
+- **Sandboxes:** Firecracker microVMs from golden snapshots and a warm pool, exec over HTTP and WebSocket, files, pause and resume, snapshot and fork, TTLs, idle pause and per-key quotas.
+- **Isolation:** jailer, cgroups, a network namespace per VM with an nftables egress policy, and a vsock-only control channel to the Rust guest agent.
+- **Desktop computers:** Xvfb, openbox and Chromium (with CJK and emoji fonts), screenshots, and computer-use actions.
+- **MCP:** streamable HTTP at `/v1/mcp` and stdio through `acctl mcp`.
+- **Watching agents:** `acctl ui` with live screens, an activity log and timeline (`/events`, `acctl events`), a live VNC view, and human takeover that locks out agent input. The test console can create, run commands in and delete computers.
+- **Benchmarks:** `acbench`, `scripts/host/bench.sh` and charts. First results are in `bench/results/2026-11-28-dev-nested-4g`.
+- **Fixed before release:** a race with Firecracker's API socket when VMs start in parallel, and Go 1.27.4 for GO-2026-6859 in `net/http`.
+- **Packaging:** an installable server bundle, `acctl` for macOS and Linux on arm64 and x86_64, SHA256SUMS, and install-from-release docs.

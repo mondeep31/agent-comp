@@ -3,6 +3,7 @@
 [![ci](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml/badge.svg)](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml)
 [![docs](https://github.com/mondeep31/agent-comp/actions/workflows/docs.yml/badge.svg)](https://mondeep31.github.io/agent-comp/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/release/mondeep31/agent-comp)](https://github.com/mondeep31/agent-comp/releases/latest)
 
 Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM: a full Linux machine with hardware-level isolation, created from a memory snapshot in tens of milliseconds.
 
@@ -11,6 +12,17 @@ Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM:
 - `agentd`: Rust guest agent (PID 1 in every microVM). Serves exec, file, screen and live-view operations over vsock.
 
 Agents connect over MCP or the HTTP/WebSocket API; a deployment of this repository serves the development instance at `https://agents.tryfleet.app`.
+
+## Get it
+
+From the [latest release](https://github.com/mondeep31/agent-comp/releases/latest):
+
+- **Use a server:** download `acctl` for your machine (macOS or Linux, arm64 or x86_64), set `AC_URL` and `AC_API_KEY`, then `acctl create`, `acctl ui`, or `acctl mcp` for MCP clients. See the [quickstart](website/content/quickstart.md).
+- **Run your own:** `agent-comp-<version>-linux-amd64.tar.gz` holds the server, the installer and the image builders, for any Linux x86_64 host with KVM. See [install from a release](docs/DEPLOY.md#from-a-release).
+- **Connect Claude Code** to a server:
+  `claude mcp add --transport http agent-comp https://<server>/v1/mcp --header "Authorization: Bearer $AC_API_KEY"`
+
+Every release binary is tested end to end against a live server with [`scripts/test/client-e2e.sh`](scripts/test/client-e2e.sh). Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Numbers
 

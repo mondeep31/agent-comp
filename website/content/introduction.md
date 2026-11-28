@@ -6,7 +6,7 @@ Give every agent its own Linux machine. agent-comp creates isolated Firecracker 
 
 Your agent asks for a computer. The control plane takes a prepared VM from the warm pool, configures its identity, and returns a sandbox. Commands run inside a dedicated guest kernel; files stay in that sandbox's private writable overlay.
 
-- **Start building:** [Create your first sandbox](quickstart.html).
+- **Start building:** [Create your first sandbox](quickstart.html), with `acctl` from the [latest release](https://github.com/mondeep31/agent-comp/releases/latest).
 - **Connect an agent:** [Configure MCP](mcp.html) over HTTP or stdio.
 - **Watch it work:** [Open the watch UI](ui.html).
 - **Integrate directly:** [Explore the HTTP and WebSocket API](api.html).
