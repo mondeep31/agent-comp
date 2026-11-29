@@ -25,6 +25,8 @@ IMAGES=/var/lib/agent-comp/images
 [ -f "$TARBALL" ] || { echo "no $TARBALL" >&2; exit 1; }
 
 pass=0 fail=0
+# Journal checks look only at this run, not at earlier runs of the instance.
+STARTED=$(date "+%Y-%m-%d %H:%M:%S")
 ok() { echo "PASS  $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL  $*"; fail=$((fail + 1)); }
 check() { local what=$1; shift; if "$@" >/dev/null 2>&1; then ok "$what"; else bad "$what"; fi; }
@@ -120,7 +122,8 @@ done
 snap=$($A snapshot "$id" | grep -o 'snap-[0-9a-f]*' | head -1)
 fork=$($A create -q -from-snapshot "$snap")
 [ "$($A sh "$fork" 'cat /root/f')" = kept ] && ok "snapshot and fork" || bad "snapshot and fork"
-$A pause "$fork" >/dev/null && sleep 4 && [ -d "$DATA/checkpoints/$fork" ] && ok "paused sandbox saved to disk" || bad "paused sandbox not saved"
+saved() { for _ in $(seq 30); do [ -d "$DATA/checkpoints/$1" ] && return 0; sleep 1; done; return 1; }
+$A pause "$fork" >/dev/null && saved "$fork" && ok "paused sandbox saved to disk" || bad "paused sandbox not saved"
 [ "$($A sh "$fork" 'echo up')" = up ] && ok "paused sandbox resumes on use" || bad "resume on use"
 desk=$($A create -q -image desktop)
 $A screenshot -o "$WORK/s.png" "$desk" >/dev/null && [ -s "$WORK/s.png" ] && ok "desktop screenshot" || bad "desktop screenshot"
@@ -144,8 +147,8 @@ alive "reinstall" env INSTANCE=$NAME "$BUNDLE/deploy/install.sh"
 
 echo "==> cleanup through the API"
 $A rm "$id" "$fork" "$desk" >/dev/null && $A rm-snapshot "$snap" && [ "$($A ls | wc -l)" = 0 ] && ok "delete" || bad "delete"
-errors=$(journalctl -u "$ACD" -u "$ACVMM" -o cat | grep -c '"level":"ERROR"')
-[ "$errors" = 0 ] && ok "no errors in the journal" || { bad "$errors errors in the journal"; journalctl -u "$ACD" -u "$ACVMM" -o cat | grep '"level":"ERROR"' | cut -c1-200 | sort | uniq -c | head; }
+errors=$(journalctl -u "$ACD" -u "$ACVMM" --since "$STARTED" -o cat | grep -c '"level":"ERROR"')
+[ "$errors" = 0 ] && ok "no errors in the journal" || { bad "$errors errors in the journal"; journalctl -u "$ACD" -u "$ACVMM" --since "$STARTED" -o cat | grep '"level":"ERROR"' | cut -c1-200 | sort | uniq -c | head; }
 
 echo "==> disk guard"
 # Make the disk count as critically full by raising the thresholds above the
