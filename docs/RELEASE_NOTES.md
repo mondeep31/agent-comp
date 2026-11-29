@@ -1,14 +1,11 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
-**What's new in v0.2.1**
+**What's new in v0.3.0**
 
-- **Fixed:** the v0.2.0 systemd unit lacked `CAP_SYS_PTRACE`, which acd needs to take over a running VM's network namespace, so restarts under systemd stopped sandboxes instead of adopting them. Upgrade and reinstall the unit (`deploy/install.sh` does).
-
-**What's new in v0.2.0**
-
-- **Sandboxes outlive acd:** restarting acd, or acd crashing, no longer stops or pauses sandboxes. Their VMs run detached in their own PID namespaces, and the next acd adopts them after checking each one's pid, uid and cgroup: processes, memory, files and the guest's network connections are untouched, and only requests in flight through acd drop. A planned host reboot saves sandboxes to disk and restores them (`shutdown.mode: auto`, the default).
-- **Upgrading from v0.1.x:** the old acd checkpoints its sandboxes on the way down and v0.2.0 restores them, so even this upgrade keeps them; from then on restarts are seamless. Reinstall the systemd unit (`deploy/install.sh` does).
-- **Since v0.1.0:** user snapshots persist, paused sandboxes survive a host crash, API keys rotate and revoke per name, and VMs left by a crashed acd are cleaned up.
+- **acd runs without privileges:** a small root helper, `acvmm`, now runs the VMs and their networks, and acd runs as the system user `agentcomp` with no capabilities. acvmm accepts only VM lifecycle requests from acd on a private socket, derives every path itself, never follows links and passes guest connections to acd as file descriptors.
+- **Either process can restart or crash** without stopping sandboxes: VMs run detached, acvmm adopts its VMs and acd adopts its sandboxes.
+- **Upgrading from v0.2.x:** run `deploy/install.sh` from the bundle. It creates the `agentcomp` user, fixes file ownership, installs `acvmm.service` and the new `acd.service`, and keeps running and paused sandboxes and snapshots. Configs without a `helper` section get the default socket and user.
+- **Since v0.1.0:** sandboxes outlive acd restarts and crashes, user snapshots persist, paused sandboxes survive a host crash, and API keys rotate and revoke per name.
 
 **What's in the release**
 
