@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.3.1 (2026-11-29)
+
+- **Fixed:** acvmm created its socket directory with the unit's `UMask=0077`, so the unprivileged acd could not reach the socket and the v0.3.0 upgrade left the API down until the directory's mode was fixed by hand (running sandboxes were not affected and were adopted once acd connected). acvmm now sets the directory to `0750` explicitly. The test instances that passed before the release ran acvmm without the unit's umask.
+
 ## v0.3.0 (2026-11-29)
 
 - **Added:** acd runs without privileges. A small root helper, `acvmm` (`acvmm.service`), runs the VMs and their networks and serves acd over a unix socket (`helper.socket`, default `/run/agent-comp/vmm.sock`); acd runs as the system user `agentcomp` with no capabilities. acvmm accepts only VM lifecycle operations from acd (or root), derives every path itself, opens saved VMs without following links and passes vsock connections to acd as file descriptors. Either process can restart or crash without stopping sandboxes. `deploy/install.sh` creates the user, fixes ownership and installs both units. Set `helper.socket: ""` to keep the old all-in-one acd.

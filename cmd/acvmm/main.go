@@ -118,10 +118,16 @@ func run() error {
 		return netProvider.Attached(id)
 	})
 
-	if err := os.MkdirAll(filepath.Dir(h.Socket), 0o750); err != nil {
+	// The unit's UMask (0077) would leave the directory closed to acd's
+	// group, so set its mode explicitly, as for the socket below.
+	sockDir := filepath.Dir(h.Socket)
+	if err := os.MkdirAll(sockDir, 0o750); err != nil {
 		return err
 	}
-	if err := os.Chown(filepath.Dir(h.Socket), 0, gid); err != nil {
+	if err := os.Chown(sockDir, 0, gid); err != nil {
+		return err
+	}
+	if err := os.Chmod(sockDir, 0o750); err != nil {
 		return err
 	}
 	_ = os.Remove(h.Socket)
