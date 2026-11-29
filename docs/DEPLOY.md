@@ -254,6 +254,27 @@ acctl create
 or connect an MCP client to `https://computers.example.com/v1/mcp` (see
 [MCP.md](MCP.md)).
 
+## Releasing
+
+A release is tagged only after CI passes on its commit **and** its bundle
+passes the release check on the KVM host:
+
+```sh
+make build VERSION=vX.Y.Z && scripts/release/package.sh vX.Y.Z /tmp/rc
+sudo scripts/host/release-check.sh /tmp/rc/agent-comp-vX.Y.Z-linux-amd64.tar.gz
+```
+
+The check installs the bundle with its own `deploy/install.sh` as a
+separate instance (`INSTANCE=rc`: units `acd-rc` and `acvmm-rc`, binaries in
+`/usr/local/lib/agent-comp/rc`, its own port, data, uid range, cgroup and
+network), so it runs under the exact systemd units that will ship, next to
+the live service without touching it. It checks that acd runs unprivileged,
+the API end to end (exec, WebSocket, files, egress and the deny rules,
+snapshot and fork, a paused save, a desktop), that sandboxes keep running
+through `systemctl restart` and `kill -9` of acd and of acvmm and through a
+reinstall, that the journal has no errors, and that teardown leaves nothing
+behind. Both v0.3.x incidents would have failed it.
+
 ## CI
 
 | Workflow | Runs on | Triggers | What |

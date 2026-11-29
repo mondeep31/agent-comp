@@ -13,7 +13,7 @@ GUEST_TARGET ?= x86_64-unknown-linux-musl
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO_LDFLAGS := -s -w -X github.com/mondeep31/agent-comp/internal/version.Version=$(VERSION)
 
-.PHONY: all lint lint-go lint-rust lint-proto fmt test test-go test-rust test-rust-x11 build build-go build-agentd \
+.PHONY: release-check all lint lint-go lint-rust lint-proto fmt test test-go test-rust test-rust-x11 build build-go build-agentd \
 	proto integration bench audit image image-desktop sync clean help
 
 all: lint test build ## Lint, test and build everything
@@ -95,6 +95,9 @@ sync: ## Copy the working tree to the dev host
 
 remote-%: sync ## Run any target on the dev host, e.g. make remote-test
 	ssh $(REMOTE) 'cd $(REMOTE_DIR) && bash -lc "make $* VERSION=$(VERSION)"'
+
+release-check: ## Install a release bundle as a separate instance under the real units and check it (TARBALL=..., on the KVM host, sudo)
+	sudo scripts/host/release-check.sh $(TARBALL)
 
 clean:
 	rm -rf $(BIN)

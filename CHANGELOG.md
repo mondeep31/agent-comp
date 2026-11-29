@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Added:** `scripts/host/release-check.sh` (`make release-check`) installs a release bundle with its own `install.sh` as a separate instance under the real systemd units and checks it end to end, including restarts and `kill -9` of both processes; releases are tagged only after it passes. `install.sh` gained `INSTANCE=NAME` for such side-by-side instances.
+
 ## v0.3.2 (2026-11-29)
 
 - **Fixed:** `acvmm.service` set `RestrictSUIDSGID=yes`, whose seccomp filter makes `openat2` fail with ENOSYS under systemd 255, so acvmm could not open saved VMs: golden snapshots never rebuilt and new sandboxes failed until the unit was fixed. The option is removed, and acvmm now checks at startup that `openat2` works and refuses to start otherwise. Found on the live server after the v0.3.1 upgrade; the pre-release tests ran acvmm under a reduced set of unit options.
