@@ -1,3 +1,5 @@
+
+
 # agent-comp
 
 [![ci](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml/badge.svg)](https://github.com/mondeep31/agent-comp/actions/workflows/ci.yml)
@@ -5,7 +7,10 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![release](https://img.shields.io/github/v/release/mondeep31/agent-comp)](https://github.com/mondeep31/agent-comp/releases/latest)
 
-[![Watch the 60-second demo](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+
+https://github.com/user-attachments/assets/86eaf665-c322-421d-9cd1-d426c6a6c529
+
+
 
 <sub>The demo (with sound): an agent gets a desktop computer, browses, saves a file, and a person takes control from `acctl ui`.</sub>
 
