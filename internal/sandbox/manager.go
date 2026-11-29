@@ -68,6 +68,9 @@ type Options struct {
 	// hosts; keys not in it keep the default policy. Restrict applies it.
 	Egress   map[string][]string
 	Restrict func(ctx context.Context, id string, allow []string) error
+	// Disk reports how full the data disk is; nil skips the checks. New
+	// sandboxes and snapshots are refused while it is critical.
+	Disk DiskLevel
 	// FreeBytes reports free disk space; nil uses the filesystem. For tests.
 	FreeBytes func(path string) (uint64, error)
 	Logger    *slog.Logger
@@ -351,6 +354,9 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (info Info, err
 	}()
 	p, err := m.resolve(req)
 	if err != nil {
+		return Info{}, err
+	}
+	if err := m.checkDisk("new sandboxes"); err != nil {
 		return Info{}, err
 	}
 	release, err := m.reserve(req.Owner, p.key.Shape.MemoryMiB)
@@ -699,6 +705,9 @@ func (m *Manager) Snapshot(ctx context.Context, owner, id string) (snapInfo Snap
 	}()
 	sb, err := m.lookup(owner, id)
 	if err != nil {
+		return SnapshotInfo{}, err
+	}
+	if err := m.checkDisk("snapshots"); err != nil {
 		return SnapshotInfo{}, err
 	}
 	m.smu.Lock()

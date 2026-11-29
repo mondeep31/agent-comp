@@ -49,3 +49,20 @@ func (m *Manager) restrictEgress(ctx context.Context, id, owner string) error {
 	}
 	return nil
 }
+
+// DiskLevel is satisfied by *diskguard.Guard: true while the data disk is
+// critically full.
+type DiskLevel interface {
+	Critical() bool
+}
+
+// checkDisk refuses an operation that writes a lot to the data disk while it
+// is critically full, so what is left goes to keeping existing sandboxes
+// saved. Paused saves and shutdown checkpoints are not refused here: they
+// check real free space themselves.
+func (m *Manager) checkDisk(what string) error {
+	if m.opts.Disk == nil || !m.opts.Disk.Critical() {
+		return nil
+	}
+	return fmt.Errorf("%w: the host is low on disk space, so %s are paused", ErrQuota, what)
+}

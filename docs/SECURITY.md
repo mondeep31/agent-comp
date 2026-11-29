@@ -114,6 +114,7 @@ automated test, ⏳ open.
 | Firecracker runs in its own PID namespace (jailer `--new-pid-ns`) and is tracked by pidfd, so signals never reach a reused pid | ✅ | `internal/vmm/firecracker`, `TestAdoptAfterCrash` |
 | A VM is adopted after an acd restart only if its pid, start time, uid and cgroup all match its record; anything else in the VM cgroup tree is killed | ✅ | `TestAdoptAfterCrash`, `TestVMsOfACrashedProcessAreKilled` |
 | An adopted sandbox keeps its namespace and egress policy (checked after SIGTERM and SIGKILL of acd) | ✅ | `TestAdoptAfterCrash` |
+| Disk-space guard: new sandboxes and snapshots are refused below a reserve, so a full disk cannot stop existing sandboxes from being saved; level exported as a metric and in /healthz | ✅ | `internal/diskguard`, `TestCriticalDiskRefusesNewSandboxesAndSnapshotsOnly`, release-check |
 | No self-hosted CI runner: nothing from GitHub can run code on the KVM host; integration tests run over SSH | ✅ | `docs/DEPLOY.md` |
 
 ## Open items

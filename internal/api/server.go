@@ -21,6 +21,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/mondeep31/agent-comp/internal/audit"
+	"github.com/mondeep31/agent-comp/internal/diskguard"
 	"github.com/mondeep31/agent-comp/internal/metrics"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
@@ -50,6 +51,8 @@ type Options struct {
 	Metrics *metrics.Metrics
 	// Audit serves GET /v1/audit; nil makes it 404.
 	Audit *audit.Log
+	// Disk reports the data disk's last reading for /healthz; nil omits it.
+	Disk func() diskguard.Usage
 }
 
 type Server struct {
@@ -142,7 +145,14 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	route(root, "GET /healthz", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		body := map[string]string{"status": "ok"}
+		// Still 200: the API serves. A monitor sees the disk state here.
+		if s.opts.Disk != nil {
+			if l := s.opts.Disk().Level; l != diskguard.OK {
+				body["disk"] = l.String()
+			}
+		}
+		writeJSON(w, http.StatusOK, body)
 	}))
 	// A person opening the endpoint in a browser learns what it is.
 	route(root, "GET /{$}", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

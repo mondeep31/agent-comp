@@ -254,6 +254,28 @@ acctl create
 or connect an MCP client to `https://computers.example.com/v1/mcp` (see
 [MCP.md](MCP.md)).
 
+## Disk space
+
+Everything durable lives on the filesystem holding `data_dir`
+(`/var/lib/agent-comp`): golden snapshots (a few GiB), user snapshots and
+saved sandboxes (each about its guest memory plus written disk; about 1 GiB
+for a desktop), running VMs' disks, and the audit log. acd checks it every
+30 seconds and before each new sandbox or snapshot:
+
+- Below `disk.warn_free` (10 GiB) it logs a warning once.
+- Below `disk.reserve_free` (4 GiB) it logs an error and refuses new
+  sandboxes and snapshots (`429 quota_exceeded`, "the host is low on disk
+  space"). Running sandboxes keep working, and paused saves and the
+  checkpoints taken when the host shuts down still run, each checking real
+  free space, so the reserve is spent on keeping existing sandboxes safe.
+- It recovers on its own once space is freed.
+
+Watch `agentcomp_disk_level` (0 ok, 1 low, 2 critical) on the metrics
+listener, alongside `agentcomp_disk_free_bytes` and `_total_bytes`; alert on
+`agentcomp_disk_level > 0`. `/healthz` adds `"disk": "low"` or `"critical"`
+when it is not ok. Delete unused snapshots (`acctl snapshots`,
+`acctl rm-snapshot`) to free space.
+
 ## Audit log
 
 acd keeps a durable record of what each key did in `data_dir/audit`, one

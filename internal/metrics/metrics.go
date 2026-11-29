@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/mondeep31/agent-comp/internal/diskguard"
 	"github.com/mondeep31/agent-comp/internal/pool"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
@@ -133,4 +134,33 @@ func (c *stateCollector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.fill, prometheus.GaugeValue, float64(p.Filling), key)
 		ch <- prometheus.MustNewConstMetric(c.want, prometheus.GaugeValue, float64(p.Target), key)
 	}
+}
+
+// WatchDisk exports the data disk's free and total bytes and its level
+// (0 ok, 1 low, 2 critical) from the guard's last reading.
+func (m *Metrics) WatchDisk(usage func() diskguard.Usage) {
+	m.reg.MustRegister(&diskCollector{
+		usage: usage,
+		free:  prometheus.NewDesc(namespace+"_disk_free_bytes", "Free bytes on the filesystem holding data_dir.", nil, nil),
+		total: prometheus.NewDesc(namespace+"_disk_total_bytes", "Size of the filesystem holding data_dir.", nil, nil),
+		level: prometheus.NewDesc(namespace+"_disk_level", "Data disk level: 0 ok, 1 low (warn_free), 2 critical (reserve_free; new sandboxes and snapshots refused).", nil, nil),
+	})
+}
+
+type diskCollector struct {
+	usage              func() diskguard.Usage
+	free, total, level *prometheus.Desc
+}
+
+func (c *diskCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.free
+	ch <- c.total
+	ch <- c.level
+}
+
+func (c *diskCollector) Collect(ch chan<- prometheus.Metric) {
+	u := c.usage()
+	ch <- prometheus.MustNewConstMetric(c.free, prometheus.GaugeValue, float64(u.Free))
+	ch <- prometheus.MustNewConstMetric(c.total, prometheus.GaugeValue, float64(u.Total))
+	ch <- prometheus.MustNewConstMetric(c.level, prometheus.GaugeValue, float64(u.Level))
 }

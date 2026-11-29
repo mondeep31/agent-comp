@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func validConfig() Config {
@@ -164,5 +166,33 @@ func TestImageShapeAndPool(t *testing.T) {
 	}
 	if n := cfg.TotalPoolSize(); n != cfg.Pool.Size+1 {
 		t.Fatalf("total pool = %d", n)
+	}
+}
+
+func TestByteSize(t *testing.T) {
+	for in, want := range map[string]ByteSize{
+		"1024": 1024, "512MiB": 512 << 20, "10GiB": 10 << 30, "1 TiB": 1 << 40, "5GB": 5e9, "0": 0,
+	} {
+		if got, err := ParseByteSize(in); err != nil || got != want {
+			t.Errorf("ParseByteSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "ten", "10XB", "-1GiB", "99999999999TiB"} {
+		if _, err := ParseByteSize(bad); err == nil {
+			t.Errorf("ParseByteSize(%q) accepted", bad)
+		}
+	}
+	var c struct {
+		D Disk `yaml:"disk"`
+	}
+	if err := yaml.Unmarshal([]byte("disk: {warn_free: 2GiB, reserve_free: 1073741824}"), &c); err != nil ||
+		c.D.WarnFree != 2<<30 || c.D.ReserveFree != 1<<30 {
+		t.Fatalf("yaml = %+v, %v", c.D, err)
+	}
+	cfg := Default()
+	cfg.Images = []Image{{Name: "base", Kernel: "/k", Rootfs: "/r"}}
+	cfg.Disk = Disk{WarnFree: 1 << 30, ReserveFree: 2 << 30}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("reserve above warn accepted")
 	}
 }

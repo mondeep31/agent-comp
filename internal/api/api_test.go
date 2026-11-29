@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image/png"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/client"
 	"github.com/mondeep31/agent-comp/internal/config"
+	"github.com/mondeep31/agent-comp/internal/diskguard"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/guest/guesttest"
 	"github.com/mondeep31/agent-comp/internal/metrics"
@@ -520,5 +522,35 @@ func TestAuditRecordsActionsPerKey(t *testing.T) {
 	}
 	if len(bobs.Entries) != 1 || bobs.Entries[0].Action != audit.ActionDelete || bobs.Entries[0].Error == "" {
 		t.Fatalf("bob's entries = %+v", bobs.Entries)
+	}
+}
+
+func TestHealthzReportsDiskAndRefusalsAre429(t *testing.T) {
+	g := diskguard.New(t.TempDir(), 10<<30, 4<<30, nil)
+	free := uint64(50 << 30)
+	g.SetStatfs(func(string) (uint64, uint64, error) { return free, 77 << 30, nil })
+	g.Check()
+	e := setup(t, func(_ *config.Limits, o *api.Options) { o.Disk = g.Usage })
+	health := func() map[string]string {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, e.srv.URL+"/healthz", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]string
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&body) != nil {
+			t.Fatalf("healthz %d", resp.StatusCode)
+		}
+		return body
+	}
+	if h := health(); h["status"] != "ok" || h["disk"] != "" {
+		t.Fatalf("healthy disk: %v", h)
+	}
+	free = 1 << 30
+	g.Check()
+	if h := health(); h["status"] != "ok" || h["disk"] != "critical" {
+		t.Fatalf("full disk: %v", h)
 	}
 }

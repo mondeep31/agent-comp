@@ -11,6 +11,7 @@ import (
 	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/auth"
 	"github.com/mondeep31/agent-comp/internal/config"
+	"github.com/mondeep31/agent-comp/internal/diskguard"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/metrics"
 	"github.com/mondeep31/agent-comp/internal/network"
@@ -102,6 +103,8 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	if err != nil {
 		return nil, err
 	}
+	d.disk = diskguard.New(cfg.DataDir, uint64(cfg.Disk.WarnFree), uint64(cfg.Disk.ReserveFree), log)
+	d.disk.Check()
 	if cfg.Audit.Enabled {
 		if d.audit, err = audit.Open(filepath.Join(cfg.DataDir, "audit"), cfg.Audit.Retention, log); err != nil {
 			return nil, fmt.Errorf("audit: %w", err)
@@ -123,6 +126,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		CheckpointConcurrency: cfg.Shutdown.Concurrency,
 		CheckpointPausedAfter: cfg.Shutdown.CheckpointPausedAfter,
 		Audit:                 d.audit,
+		Disk:                  d.disk,
 		Egress:                cfg.EgressAllow(),
 		Restrict:              restrictFunc(netProvider),
 		Logger:                log,
@@ -157,6 +161,8 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	d.removeRevokedOwners(ctx)
 	vms.Start(ctx)
 	d.metrics.Watch(d.manager.Stats, vms.Stats)
+	d.metrics.WatchDisk(d.disk.Usage)
+	go d.disk.Run(ctx, 30*time.Second)
 	go d.manager.Run(ctx, reapInterval)
 	closeManager := func(ctx context.Context) error {
 		mode := cfg.Shutdown.Mode

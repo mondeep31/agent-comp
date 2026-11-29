@@ -109,6 +109,15 @@ audit:
   enabled: true
   retention: 2160h  # 90 days
 
+# Free space on the filesystem holding data_dir, where snapshots, checkpoints,
+# VM disks and the audit log all live. Below warn_free acd logs a warning;
+# below reserve_free it also refuses new sandboxes and snapshots, so what is
+# left goes to saving the sandboxes that exist. agentcomp_disk_level (0 ok,
+# 1 low, 2 critical) and /healthz report it. Sizes take KiB/MiB/GiB/TiB.
+disk:
+  warn_free: 10GiB
+  reserve_free: 4GiB
+
 # Limit some keys' sandboxes to named hosts. Their DNS goes to a resolver in
 # the sandbox's namespace that answers only these names, and their firewall
 # admits only the addresses it answered with (for the record's TTL, at least

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -852,5 +854,36 @@ func TestEgressRestrictionFailureFailsTheCreate(t *testing.T) {
 		if !vm.Stopped() {
 			t.Errorf("vm %s left running", vm.ID())
 		}
+	}
+}
+
+type fakeDisk struct{ critical atomic.Bool }
+
+func (d *fakeDisk) Critical() bool { return d.critical.Load() }
+
+func TestCriticalDiskRefusesNewSandboxesAndSnapshotsOnly(t *testing.T) {
+	disk := &fakeDisk{}
+	f := newFixture(t, func(o *sandbox.Options) { o.Disk = disk })
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk.critical.Store(true)
+	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"}); !errors.Is(err, sandbox.ErrQuota) {
+		t.Fatalf("create on a full disk: %v", err)
+	}
+	if _, err := f.m.Snapshot(t.Context(), "alice", sb.ID); !errors.Is(err, sandbox.ErrQuota) || !strings.Contains(err.Error(), "disk") {
+		t.Fatalf("snapshot on a full disk: %v", err)
+	}
+	// Existing sandboxes keep working.
+	if got := run(t, f.m, "alice", sb.ID, "hostname"); got != sb.ID+"\n" {
+		t.Fatalf("exec on a full disk = %q", got)
+	}
+	if _, err := f.m.Pause(t.Context(), "alice", sb.ID); err != nil {
+		t.Fatalf("pause on a full disk: %v", err)
+	}
+	disk.critical.Store(false)
+	if _, err := f.m.Snapshot(t.Context(), "alice", sb.ID); err != nil {
+		t.Fatalf("snapshot after recovery: %v", err)
 	}
 }

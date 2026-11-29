@@ -61,7 +61,7 @@ BUNDLE=$(echo "$WORK"/agent-comp-*)
 install -d -m 0755 "$ETC"
 cat >"$ETC/acd.yaml" <<EOF
 listen: 127.0.0.1:$PORT
-metrics_listen: ""
+metrics_listen: 127.0.0.1:$((PORT + 1))
 data_dir: $DATA
 firecracker:
   binary: /usr/local/bin/firecracker
@@ -146,3 +146,24 @@ echo "==> cleanup through the API"
 $A rm "$id" "$fork" "$desk" >/dev/null && $A rm-snapshot "$snap" && [ "$($A ls | wc -l)" = 0 ] && ok "delete" || bad "delete"
 errors=$(journalctl -u "$ACD" -u "$ACVMM" -o cat | grep -c '"level":"ERROR"')
 [ "$errors" = 0 ] && ok "no errors in the journal" || { bad "$errors errors in the journal"; journalctl -u "$ACD" -u "$ACVMM" -o cat | grep '"level":"ERROR"' | cut -c1-200 | sort | uniq -c | head; }
+
+echo "==> disk guard"
+# Make the disk count as critically full by raising the thresholds above the
+# real free space (nothing is filled), then lower them again.
+M=http://127.0.0.1:$PORT
+metric() { curl -fsS "http://127.0.0.1:$((PORT + 1))/metrics" | awk -v n="$1" '$1 == n {print $2}'; }
+sb=$($A create -q)
+free=$(metric agentcomp_disk_free_bytes)
+[ "$(metric agentcomp_disk_level)" = 0 ] && [ -n "$free" ] && [ "$free" != 0 ] && ok "disk metrics exported ($free bytes free), level ok" || bad "disk metrics: level $(metric agentcomp_disk_level), free $free"
+printf 'disk: {warn_free: 100TiB, reserve_free: 100TiB}\n' >>"$ETC/acd.yaml"
+systemctl restart "$ACD"; up
+[ "$(metric agentcomp_disk_level)" = 2 ] && ok "disk level critical" || bad "disk level $(metric agentcomp_disk_level)"
+curl -fsS "$M/healthz" | grep -q '"disk":"critical"' && ok "healthz reports the disk" || bad "healthz: $(curl -fsS "$M/healthz")"
+out=$($A snapshot "$sb" 2>&1) && bad "snapshot accepted on a full disk" || { echo "$out" | grep -q 429 && ok "snapshot refused (429)" || bad "snapshot refusal: $out"; }
+$A create -q >/dev/null 2>&1 && bad "create accepted on a full disk" || ok "create refused"
+[ "$($A sh "$sb" 'echo alive')" = alive ] && ok "existing sandbox still works" || bad "existing sandbox"
+sed -i '/^disk: {warn_free: 100TiB/d' "$ETC/acd.yaml"
+systemctl restart "$ACD"; up
+[ "$(metric agentcomp_disk_level)" = 0 ] && ! curl -fsS "$M/healthz" | grep -q disk && ok "recovered" || bad "not recovered"
+snap2=$($A snapshot "$sb" | grep -o 'snap-[0-9a-f]*' | head -1) && [ -n "$snap2" ] && ok "snapshot works again" || bad "snapshot after recovery"
+$A rm "$sb" >/dev/null; $A rm-snapshot "$snap2" >/dev/null

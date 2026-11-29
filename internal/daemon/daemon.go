@@ -15,6 +15,7 @@ import (
 	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/auth"
 	"github.com/mondeep31/agent-comp/internal/config"
+	"github.com/mondeep31/agent-comp/internal/diskguard"
 	"github.com/mondeep31/agent-comp/internal/mcpserver"
 	"github.com/mondeep31/agent-comp/internal/metrics"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
@@ -32,6 +33,7 @@ type Daemon struct {
 	handler http.Handler
 	metrics *metrics.Metrics
 	audit   *audit.Log
+	disk    *diskguard.Guard
 	// closers run in order on Close.
 	closers []func(context.Context) error
 	cancel  context.CancelFunc
@@ -137,5 +139,14 @@ func newAPI(d *Daemon) {
 		Extra:             map[string]http.Handler{"/v1/mcp": mcpserver.HTTPHandler(mcpServer)},
 		Metrics:           d.metrics,
 		Audit:             d.audit,
+		Disk:              d.diskUsage(),
 	}).Handler()
+}
+
+// diskUsage is the guard's last reading, or nil without a guard.
+func (d *Daemon) diskUsage() func() diskguard.Usage {
+	if d.disk == nil {
+		return nil
+	}
+	return d.disk.Usage
 }

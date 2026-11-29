@@ -7,8 +7,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -34,6 +37,68 @@ type Config struct {
 	Helper        Helper          `yaml:"helper"`
 	Audit         Audit           `yaml:"audit"`
 	Egress        Egress          `yaml:"egress"`
+	Disk          Disk            `yaml:"disk"`
+}
+
+// Disk sets free-space thresholds for the filesystem holding data_dir, where
+// snapshots, checkpoints, VM disks and the audit log all live.
+type Disk struct {
+	// WarnFree logs a warning (and raises agentcomp_disk_level) below it.
+	WarnFree ByteSize `yaml:"warn_free"`
+	// ReserveFree refuses new sandboxes and snapshots below it, keeping the
+	// rest for saving the sandboxes that exist.
+	ReserveFree ByteSize `yaml:"reserve_free"`
+}
+
+// ByteSize is a size in bytes, written in YAML as a number of bytes or with
+// a unit: 512MiB, 10GiB, 1TiB (KiB/MiB/GiB/TiB, or KB/MB/GB/TB as powers of 1000).
+type ByteSize uint64
+
+// UnmarshalYAML accepts a plain number or a number with a unit.
+func (b *ByteSize) UnmarshalYAML(n *yaml.Node) error {
+	v, err := ParseByteSize(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+	*b = v
+	return nil
+}
+
+// MarshalYAML writes the size as a plain number of bytes.
+func (b ByteSize) MarshalYAML() (any, error) { return uint64(b), nil }
+
+// ParseByteSize parses "1024", "512MiB" or "10GB".
+func ParseByteSize(s string) (ByteSize, error) {
+	s = strings.TrimSpace(s)
+	units := []struct {
+		suffix string
+		mult   uint64
+	}{
+		{"TiB", 1 << 40},
+		{"GiB", 1 << 30},
+		{"MiB", 1 << 20},
+		{"KiB", 1 << 10},
+		{"TB", 1e12},
+		{"GB", 1e9},
+		{"MB", 1e6},
+		{"KB", 1e3},
+		{"B", 1},
+	}
+	mult := uint64(1)
+	for _, u := range units {
+		if num, ok := strings.CutSuffix(s, u.suffix); ok {
+			s, mult = strings.TrimSpace(num), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size %q: want bytes, or a number with KiB, MiB, GiB or TiB", s)
+	}
+	if n > math.MaxUint64/mult {
+		return 0, fmt.Errorf("size %q is too large", s)
+	}
+	return ByteSize(n * mult), nil
 }
 
 // Egress limits what some keys' sandboxes may reach. Keys not listed keep
@@ -287,6 +352,7 @@ func Default() Config {
 		Activity: Activity{MaxEvents: 1000},
 		Helper:   Helper{Socket: "/run/agent-comp/vmm.sock", User: "agentcomp"},
 		Audit:    Audit{Enabled: true, Retention: 90 * 24 * time.Hour},
+		Disk:     Disk{WarnFree: 10 << 30, ReserveFree: 4 << 30},
 		Shutdown: Shutdown{Mode: ShutdownAuto, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
 	}
 }
@@ -427,6 +493,7 @@ func (c *Config) Validate() error {
 	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
 	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
 	check(c.Audit.Retention >= 0, "audit.retention must be >= 0")
+	check(c.Disk.ReserveFree <= c.Disk.WarnFree, "disk.reserve_free must not exceed disk.warn_free")
 	for name, k := range c.Egress.Keys {
 		check(len(k.Allow) > 0, "egress.keys.%s.allow is empty: list hosts, or remove the key to leave it unrestricted", name)
 		_, err := dnsallow.ParseRules(k.Allow)
