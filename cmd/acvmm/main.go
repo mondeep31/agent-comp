@@ -94,6 +94,11 @@ func run() error {
 		}
 		np = netProvider
 	}
+	// A sandboxing option can block openat2 (systemd's RestrictSUIDSGID
+	// did, with ENOSYS), which would make every restore fail later on.
+	if err := remote.CheckOpenat2(cfg.DataDir); err != nil {
+		return fmt.Errorf("openat2 is not usable (check the unit's sandboxing options): %w", err)
+	}
 	images := map[string]remote.Image{}
 	for _, img := range cfg.Images {
 		images[img.Name] = remote.Image{Kernel: img.Kernel, Rootfs: img.Rootfs}

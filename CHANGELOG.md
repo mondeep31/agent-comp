@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.3.2 (2026-11-29)
+
+- **Fixed:** `acvmm.service` set `RestrictSUIDSGID=yes`, whose seccomp filter makes `openat2` fail with ENOSYS under systemd 255, so acvmm could not open saved VMs: golden snapshots never rebuilt and new sandboxes failed until the unit was fixed. The option is removed, and acvmm now checks at startup that `openat2` works and refuses to start otherwise. Found on the live server after the v0.3.1 upgrade; the pre-release tests ran acvmm under a reduced set of unit options.
+
 ## v0.3.1 (2026-11-29)
 
 - **Fixed:** acvmm created its socket directory with the unit's `UMask=0077`, so the unprivileged acd could not reach the socket and the v0.3.0 upgrade left the API down until the directory's mode was fixed by hand (running sandboxes were not affected and were adopted once acd connected). acvmm now sets the directory to `0750` explicitly. The test instances that passed before the release ran acvmm without the unit's umask.

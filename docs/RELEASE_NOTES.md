@@ -1,5 +1,9 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
+**What's new in v0.3.2**
+
+- **Fixed:** the v0.3.x `acvmm.service` blocked `openat2`, so acvmm could not restore or build snapshots under systemd. Upgrade with `deploy/install.sh`; acvmm now refuses to start if `openat2` is unusable.
+
 **What's new in v0.3.1**
 
 - **Fixed:** under its systemd unit, acvmm left its socket directory closed to acd, so acd could not start after the v0.3.0 upgrade. Upgrade with `deploy/install.sh`.

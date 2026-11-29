@@ -285,6 +285,19 @@ func (s *Server) openDir(root, rel string) (int, error) {
 	})
 }
 
+// CheckOpenat2 checks that openat2 with the resolve flags acvmm relies on
+// works in this process.
+func CheckOpenat2(dir string) error {
+	fd, err := unix.Openat2(unix.AT_FDCWD, dir, &unix.OpenHow{
+		Flags:   unix.O_DIRECTORY | unix.O_RDONLY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
+	})
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
 // openSaved opens a saved VM's files from a directory descriptor: regular
 // files only, never through a link, and the state, memory and base disk
 // owned by root (acvmm wrote them; acd cannot create root's files, and

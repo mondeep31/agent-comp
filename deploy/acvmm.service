@@ -32,7 +32,8 @@ PrivateTmp=yes
 ProtectKernelLogs=yes
 ProtectClock=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# No RestrictSUIDSGID=: its seccomp filter makes openat2 fail with ENOSYS
+# (systemd 255), and acvmm opens saved VMs with openat2(RESOLVE_BENEATH).
 LockPersonality=yes
 SystemCallArchitectures=native
 UMask=0077
