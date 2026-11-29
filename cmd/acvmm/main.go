@@ -127,7 +127,7 @@ func run() error {
 	if err := os.Chown(sockDir, 0, gid); err != nil {
 		return err
 	}
-	if err := os.Chmod(sockDir, 0o750); err != nil {
+	if err := os.Chmod(sockDir, 0o750); err != nil { //nolint:gosec // acd reaches the socket through the group
 		return err
 	}
 	_ = os.Remove(h.Socket)
