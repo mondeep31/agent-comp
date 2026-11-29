@@ -66,4 +66,5 @@ Regenerate protobuf code with `make remote-proto` and copy `gen/` back, or run `
 
 Apache-2.0, see [`LICENSE`](LICENSE). The vendored noVNC viewer in
 `internal/ui/static/vendor/novnc` keeps its own licences (MPL-2.0 for the
-noVNC core, MIT for pako).
+noVNC core, MIT for pako), and xterm.js 5.5.0 in
+`internal/ui/static/vendor/xterm` keeps its MIT licence.

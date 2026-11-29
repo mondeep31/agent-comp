@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v0.5.0 (2026-11-29)
+
+- **Changed:** `acctl ui` is redesigned as a dark workspace. Each computer sits in a frame with a dock for three apps: **Screen** (the agent's browser), a new **Terminal** (your own interactive shell in the computer, through xterm.js and a pseudo-terminal in the guest) and a new **Files** browser with text and image previews. Under the screen, a **Watching / Take control / Return control** pill replaces the separate Live and control buttons. Vendors xterm.js 5.5.0 (MIT).
+
 ## v0.4.1 (2026-11-29)
 
 - **Added:** a disk-space guard for `data_dir`. Below `disk.warn_free` (10 GiB) acd logs a warning; below `disk.reserve_free` (4 GiB) it refuses new sandboxes and snapshots (429) so the rest goes to saving existing sandboxes. `agentcomp_disk_free_bytes`, `_total_bytes` and `_level` are exported, and `/healthz` reports a low or critical disk. The release check exercises it.

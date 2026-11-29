@@ -1,5 +1,9 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
+**What's new in v0.5.0**
+
+- **A new watch UI (`acctl ui`):** each computer opens as a workspace with a dock: the agent's **Screen**, your own **Terminal** in the computer (a real interactive shell, beside the agent) and a **Files** browser with previews. Watch, then **Take control** and **Return control** from the pill under the screen. Nothing changes on the server: upgrade `acctl` on the machine you watch from.
+
 **What's new in v0.4.1**
 
 - **Disk-space guard:** acd watches the disk holding `data_dir`. Below `disk.warn_free` (10 GiB) it warns; below `disk.reserve_free` (4 GiB) it refuses new sandboxes and snapshots, so the remaining space goes to saving the sandboxes that exist. Watch `agentcomp_disk_level` (0 ok, 1 low, 2 critical); `/healthz` reports it too.
