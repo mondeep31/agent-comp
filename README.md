@@ -5,6 +5,10 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![release](https://img.shields.io/github/v/release/mondeep31/agent-comp)](https://github.com/mondeep31/agent-comp/releases/latest)
 
+[![Watch the 60-second demo](docs/media/demo-poster.jpg)](docs/media/demo.mp4)
+
+<sub>The demo (with sound): an agent gets a desktop computer, browses, saves a file, and a person takes control from `acctl ui`.</sub>
+
 Computers for AI agents, in a snap. Each agent gets its own Firecracker microVM: a full Linux machine with hardware-level isolation, created from a memory snapshot in tens of milliseconds.
 
 - `acd`: Go daemon. Runs the microVMs, the warm pool, networking, and the REST/WebSocket and MCP APIs.
