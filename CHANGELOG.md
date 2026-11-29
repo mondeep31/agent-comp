@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.0 (2026-11-29)
+
 - **Added:** a per-key audit log (`data_dir/audit`, `GET /v1/audit`, `acctl audit`): every mutating action with its key, resource, outcome and request ID, kept across restarts for `audit.retention` (default 90 days). Commands are recorded as length and hash, never text.
 - **Added:** per-key egress allowlists (`egress.keys.NAME.allow`): a listed key's sandboxes resolve only the named hosts and domains through a resolver in their namespace, and reach only the addresses it answered with.
 - **Added:** desktop clones replace the browser renderer carried in the golden snapshot when they take their identity, so pages no longer share JavaScript RNG state (`Math.random`) across clones. A KVM test checks that the guest kernel reseeds its RNG at restore (VMGenID).
