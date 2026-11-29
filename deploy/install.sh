@@ -63,6 +63,8 @@ done
 
 install -m 0644 "$REPO_ROOT/deploy/acvmm.service" /etc/systemd/system/acvmm.service
 install -m 0644 "$REPO_ROOT/deploy/acd.service" /etc/systemd/system/acd.service
+tunnel_changed=0
+cmp -s "$REPO_ROOT/deploy/agent-comp-tunnel.service" /etc/systemd/system/agent-comp-tunnel.service || tunnel_changed=1
 install -m 0644 "$REPO_ROOT/deploy/agent-comp-tunnel.service" /etc/systemd/system/agent-comp-tunnel.service
 systemctl daemon-reload
 systemctl enable acvmm.service acd.service >/dev/null
@@ -73,7 +75,11 @@ systemctl start acd.service
 if [ -f "$ETC/tunnel-token" ]; then
   chmod 0600 "$ETC/tunnel-token"
   systemctl enable agent-comp-tunnel.service >/dev/null
-  systemctl restart agent-comp-tunnel.service
+  # A tunnel restart drops every client connection for a few seconds;
+  # only restart it when its unit changed or it is not running.
+  if ! systemctl is-active --quiet agent-comp-tunnel.service || [ "$tunnel_changed" = 1 ]; then
+    systemctl restart agent-comp-tunnel.service
+  fi
 else
   echo "no $ETC/tunnel-token yet; see docs/DEPLOY.md to create the tunnel"
 fi
