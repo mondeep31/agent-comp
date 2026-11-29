@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.4.1 (2026-11-29)
+
 - **Added:** a disk-space guard for `data_dir`. Below `disk.warn_free` (10 GiB) acd logs a warning; below `disk.reserve_free` (4 GiB) it refuses new sandboxes and snapshots (429) so the rest goes to saving existing sandboxes. `agentcomp_disk_free_bytes`, `_total_bytes` and `_level` are exported, and `/healthz` reports a low or critical disk. The release check exercises it.
 
 ## v0.4.0 (2026-11-29)

@@ -1,5 +1,9 @@
 agent-comp gives every AI agent its own Linux computer: a Firecracker microVM, created from a memory snapshot in tens of milliseconds, reachable over HTTP, WebSocket and MCP.
 
+**What's new in v0.4.1**
+
+- **Disk-space guard:** acd watches the disk holding `data_dir`. Below `disk.warn_free` (10 GiB) it warns; below `disk.reserve_free` (4 GiB) it refuses new sandboxes and snapshots, so the remaining space goes to saving the sandboxes that exist. Watch `agentcomp_disk_level` (0 ok, 1 low, 2 critical); `/healthz` reports it too.
+
 **What's new in v0.4.0**
 
 - **Egress allowlists per key:** `egress.keys.NAME.allow: [pypi.org, "*.github.com"]` limits that key's sandboxes to the listed hosts. Their DNS is answered by a resolver in the sandbox's own namespace, and the firewall admits only the addresses it answered with, so other names, other resolvers and hard-coded IPs do not work.
