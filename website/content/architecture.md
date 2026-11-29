@@ -10,14 +10,16 @@ Agent / acctl / MCP client        person: browser → acctl ui (loopback, holds 
           └──────────────┬─────────────────────┘
                  Cloudflare Tunnel
                          │ loopback
-                     acd (Go)
+                     acd (Go, unprivileged user agentcomp)
                          ├── authentication + quotas
                          ├── sandbox lifecycle + warm pool
                          ├── snapshots + images
                          ├── activity log + human control lock
-                         ├── live-view bridge (RFB input filter)
+                         └── live-view bridge (RFB input filter)
+                                        │ unix socket: narrow VM requests
+                     acvmm (Go, root, VM helper)
                          └── Firecracker driver + network namespaces
-                                        │ vsock
+                                        │ vsock (connections passed to acd)
                              microVM → agentd (Rust, PID 1)
                                         ├── shell / process execution
                                         ├── files / guest configuration
@@ -30,7 +32,8 @@ The tunnel carries control requests. Sandbox outbound traffic uses its own netwo
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| acd | API, service assembly, lifecycle | `cmd/acd`, `internal/daemon` |
+| acd | API, service assembly, lifecycle; runs without privileges | `cmd/acd`, `internal/daemon` |
+| acvmm | Privileged VM helper: runs VMs and their networks for acd, adopts them across restarts | `cmd/acvmm`, `internal/vmm/remote` |
 | acctl | CLI and stdio MCP bridge | `cmd/acctl` |
 | agentd | Init, exec, files, post-restore configuration | `guest/agentd` |
 | Sandbox manager | Ownership, state, TTL, quotas | `internal/sandbox` |
@@ -56,4 +59,4 @@ Every sandbox has its own guest kernel, jail, UID/GID, resource limits, and netw
 
 ## Boundaries of v1
 
-The platform runs on one host. Sandboxes are headless Linux by default; images with a `display` add a virtual screen (Xvfb, openbox and Chromium) that agentd captures and drives natively over X11, exposed as the screenshot and computer endpoints and the MCP `computer_action` tool. People watch through `acctl ui`: screenshots that never wake a paused sandbox, the activity stream, and a live VNC view (x11vnc in the guest, reached over vsock, never the guest network) that is view-only unless the viewer takes control. Multi-host scheduling and production capacity planning remain future work. Running sandboxes outlive acd itself (their VMs run detached and are adopted by the next acd process), and user snapshots and saved sandboxes are kept on the host's disk; they are not backups, and a host failure loses running sandboxes.
+The platform runs on one host. Sandboxes are headless Linux by default; images with a `display` add a virtual screen (Xvfb, openbox and Chromium) that agentd captures and drives natively over X11, exposed as the screenshot and computer endpoints and the MCP `computer_action` tool. People watch through `acctl ui`: screenshots that never wake a paused sandbox, the activity stream, and a live VNC view (x11vnc in the guest, reached over vsock, never the guest network) that is view-only unless the viewer takes control. Multi-host scheduling and production capacity planning remain future work. Running sandboxes outlive acd and acvmm (their VMs run detached and the next process adopts them), and user snapshots and saved sandboxes are kept on the host's disk; they are not backups, and a host failure loses running sandboxes.

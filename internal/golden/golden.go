@@ -113,7 +113,7 @@ func New(opts Options) (*Manager, error) {
 	if opts.ReadyTimeout <= 0 {
 		opts.ReadyTimeout = time.Minute
 	}
-	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
+	if err := os.MkdirAll(opts.Dir, 0o770); err != nil { //nolint:gosec // shared with acvmm through the group
 		return nil, err
 	}
 	images := make(map[string]Image, len(opts.Images))
@@ -245,7 +245,10 @@ func (m *Manager) loadOrBuild(ctx context.Context, key Key, img Image) (*Snapsho
 	files, overlay, metaPath := paths(dir)
 	if data, err := os.ReadFile(metaPath); err == nil {
 		var md meta
-		if json.Unmarshal(data, &md) == nil && md.Fingerprint == fp {
+		// Snapshots built before saved VMs carried a link to their base
+		// disk are rebuilt: the VM helper restores only from that link.
+		_, linkErr := os.Stat(vmm.SavedVM{Dir: dir}.Rootfs())
+		if json.Unmarshal(data, &md) == nil && md.Fingerprint == fp && linkErr == nil {
 			m.log.Info("reusing golden snapshot", "key", key.String(), "built_at", md.BuiltAt)
 			return &Snapshot{
 				Key: key, Files: files, Overlay: overlay, Rootfs: img.Rootfs,
@@ -256,7 +259,9 @@ func (m *Manager) loadOrBuild(ctx context.Context, key Key, img Image) (*Snapsho
 	}
 
 	start := time.Now()
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+	// Group-writable: with a VM helper, acvmm saves into these directories
+	// on acd's behalf.
+	if err := os.MkdirAll(filepath.Dir(dir), 0o770); err != nil { //nolint:gosec // see above
 		return nil, err
 	}
 	tmp := filepath.Join(filepath.Dir(dir), ".build-"+key.Shape.String()+"-"+randomHex(6))
@@ -304,7 +309,7 @@ func (m *Manager) build(ctx context.Context, key Key, img Image, dir string) (er
 	}
 
 	vm, err := m.opts.Driver.Boot(ctx, vmm.BootSpec{
-		ID: id, Kernel: img.Kernel, BootArgs: args, Machine: key.Shape.Machine(),
+		ID: id, Image: img.Name, Kernel: img.Kernel, BootArgs: args, Machine: key.Shape.Machine(),
 		Disks: vmm.Disks{RootfsBase: img.Rootfs, OverlayMiB: key.Shape.DiskMiB}, Network: netw,
 	})
 	if err != nil {

@@ -95,7 +95,9 @@ automated test, ⏳ open.
 
 | Control | Status | Where |
 | --- | --- | --- |
-| systemd unit with a capability bounding set, `NoNewPrivileges`, `ProtectSystem=strict`, `UMask=0077` | 🔶 | `deploy/acd.service`, verified on comp-agents |
+| acd runs as the unprivileged user `agentcomp` with no capabilities, `NoNewPrivileges`, a `@system-service` syscall filter, `PrivateDevices`, `ProtectSystem=strict`, `RestrictNamespaces` and `MemoryDenyWriteExecute` | ✅ | `deploy/acd.service`, verified live (CapEff 0) |
+| Root work (jailer, cgroups, namespaces, nftables, VM files) happens only in acvmm, which serves a fixed set of operations on a socket only `agentcomp` and root may use (checked with `SO_PEERCRED`), derives every path itself, opens saved VMs with `openat2(RESOLVE_BENEATH\|NO_SYMLINKS)` and accepts only root-owned read-only VM files, so acd cannot point it at other files | ✅ | `internal/vmm/remote`, `TestOpenDirStaysInsideItsRoot`, `TestOpenSavedRejectsUnsafeFiles`, `TestOnlyTheClientUserMayConnect` |
+| vsock connections are opened by acvmm and passed to acd as file descriptors; guest traffic never passes through the helper | ✅ | `remote.Client.DialVsock` |
 | cloudflared runs as a dynamic user with heavy sandboxing; the token is a systemd credential, never in argv or the environment | 🔶 | `deploy/agent-comp-tunnel.service` |
 | No secrets in the repo or in shared agent memory; the tunnel token lives in root-only `/etc/agent-comp/tunnel-token` | ✅ | process rule, `.gitignore` |
 | The smoke test reads the API key from a file and passes it to curl through a 0600 header file | 🔶 | `scripts/host/smoke-api.sh` |
@@ -103,7 +105,7 @@ automated test, ⏳ open.
 | Package manifest recorded per image build | 🔶 | `base.manifest` |
 | Dependency vulnerability and license checks (`make audit`) on every push and weekly | ✅ | `.github/workflows/ci.yml` |
 | CI actions pinned by commit SHA, read-only `GITHUB_TOKEN` by default, no persisted checkout credentials, Dependabot for actions, Go and Cargo | 🔶 | `.github/` |
-| Checkpoints and user snapshots (guest memory and disks) live in root-only 0700 directories under `data_dir`; checkpoints are deleted once restored, and records carry key names, never keys | ✅ | `sandbox.Checkpoint`, `TestCheckpointRestoresSandboxes` |
+| Checkpoints and user snapshots (guest memory and disks) live under `data_dir` in directories shared only between root and the `agentcomp` group; the VM files in them are root's and read-only. Checkpoints are deleted once restored, and records carry key names, never keys | ✅ | `sandbox.Checkpoint`, `TestCheckpointRestoresSandboxes` |
 | A restored sandbox gets a new network namespace with the same egress policy | ✅ | `TestSandboxEgressPolicy` |
 | Firecracker runs in its own PID namespace (jailer `--new-pid-ns`) and is tracked by pidfd, so signals never reach a reused pid | ✅ | `internal/vmm/firecracker`, `TestAdoptAfterCrash` |
 | A VM is adopted after an acd restart only if its pid, start time, uid and cgroup all match its record; anything else in the VM cgroup tree is killed | ✅ | `TestAdoptAfterCrash`, `TestVMsOfACrashedProcessAreKilled` |
@@ -112,8 +114,9 @@ automated test, ⏳ open.
 
 ## Open items
 
-- acd runs as root. Splitting it into an unprivileged API process and a small
-  privileged VM helper would shrink the blast radius of an API bug.
+- acvmm still runs as root with broad capabilities (jailer needs them). A
+  compromised acd can ask it to start, stop and save VMs within the configured
+  limits, but nothing else.
 - Snapshot clones share the golden VM's guest kernel RNG state until
   `Configure` mixes in fresh entropy, a few milliseconds after resume.
   VMGenID support in the guest kernel would reseed it at resume.

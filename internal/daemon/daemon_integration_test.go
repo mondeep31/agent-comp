@@ -81,6 +81,8 @@ func testConfig(t *testing.T, img config.Image, poolSize int) (config.Config, st
 	// Tests that restart a daemon choose their mode; the rest must leave no
 	// VMs behind for the next test.
 	cfg.Shutdown.Mode = config.ShutdownDestroy
+	// Tests run acd as root with the VMs in process.
+	cfg.Helper.Socket = ""
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}

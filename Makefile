@@ -50,13 +50,14 @@ test-rust:
 test-rust-x11: ## agentd screenshot and input tests against Xvfb (needs xvfb-run, xdotool, xterm)
 	cd guest && LANG=C.UTF-8 xvfb-run -n 0 -s '-screen 0 1280x800x24' $(CARGO) test --locked --test x11 -- --ignored --test-threads 1
 
-build: build-go build-agentd ## Build acd, acctl and agentd
+build: build-go build-agentd ## Build acd, acvmm, acctl and agentd
 
 build-go:
 	mkdir -p $(BIN)
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acd ./cmd/acd
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acctl ./cmd/acctl
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acbench ./cmd/acbench
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags '$(GO_LDFLAGS)' -o $(BIN)/acvmm ./cmd/acvmm
 
 build-agentd:
 	mkdir -p $(BIN)

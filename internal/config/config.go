@@ -29,6 +29,16 @@ type Config struct {
 	Auth          Auth            `yaml:"auth"`
 	Activity      Activity        `yaml:"activity"`
 	Shutdown      Shutdown        `yaml:"shutdown"`
+	Helper        Helper          `yaml:"helper"`
+}
+
+// Helper splits acd in two: a privileged helper, acvmm, runs the VMs and
+// their network, and acd, running as User without privileges, asks it over
+// Socket. Empty Socket keeps everything in acd, which then needs root.
+type Helper struct {
+	Socket string `yaml:"socket"`
+	// User is the account acd runs as; only it (and root) may connect.
+	User string `yaml:"user"`
 }
 
 // Shutdown modes.
@@ -242,6 +252,7 @@ func Default() Config {
 		},
 		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
 		Activity: Activity{MaxEvents: 1000},
+		Helper:   Helper{Socket: "/run/agent-comp/vmm.sock", User: "agentcomp"},
 		Shutdown: Shutdown{Mode: ShutdownAuto, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
 	}
 }
@@ -381,6 +392,9 @@ func (c *Config) Validate() error {
 	}
 	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
 	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
+	if c.Helper.Socket != "" {
+		check(c.Helper.User != "", "helper.user is required with helper.socket")
+	}
 	check(c.Shutdown.CheckpointPausedAfter >= 0, "shutdown.checkpoint_paused_after must be >= 0")
 
 	check(c.Pool.Size >= 0, "pool.size must be >= 0")

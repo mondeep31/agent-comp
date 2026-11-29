@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Added:** acd runs without privileges. A small root helper, `acvmm` (`acvmm.service`), runs the VMs and their networks and serves acd over a unix socket (`helper.socket`, default `/run/agent-comp/vmm.sock`); acd runs as the system user `agentcomp` with no capabilities. acvmm accepts only VM lifecycle operations from acd (or root), derives every path itself, opens saved VMs without following links and passes vsock connections to acd as file descriptors. Either process can restart or crash without stopping sandboxes. `deploy/install.sh` creates the user, fixes ownership and installs both units. Set `helper.socket: ""` to keep the old all-in-one acd.
+- **Fixed:** an adopted paused sandbox's save on disk was restored over its running VM at the next start, killing it.
+
 ## v0.2.1 (2026-11-29)
 
 - **Fixed:** with the v0.2.0 systemd unit, acd could not take over its sandboxes' network namespaces after a restart (re-pinning a namespace reads `/proc/PID/ns/net` of the VMM, which runs as its own uid and needs `CAP_SYS_PTRACE`), so a restart stopped them instead of adopting them. The unit now grants it; acd never attaches to processes. The KVM tests run as root without the unit's limits, which is why they passed; the live server caught it. Reinstall the unit (`deploy/install.sh`).

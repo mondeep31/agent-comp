@@ -1,8 +1,9 @@
 [Unit]
 Description=agent-comp daemon (Firecracker sandboxes)
 Documentation=https://github.com/mondeep31/agent-comp
-After=network-online.target
+After=network-online.target acvmm.service
 Wants=network-online.target
+Wants=acvmm.service
 
 [Service]
 Type=simple
@@ -10,36 +11,42 @@ ExecStart=/usr/local/bin/acd -config /etc/agent-comp/acd.yaml
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2s
-# On SIGTERM acd detaches from its sandboxes (their VMs run in their own
-# cgroups under /agent-comp, outside this unit, and the next acd adopts
-# them), or saves them to disk when the host is shutting down
-# (shutdown.mode). Keep this above shutdown.timeout in acd.yaml.
+# On SIGTERM acd detaches from its sandboxes (acvmm keeps their VMs running
+# and the next acd adopts them), or saves them to disk when the host is
+# shutting down (shutdown.mode). Keep this above shutdown.timeout in acd.yaml.
 KillMode=mixed
 TimeoutStopSec=150s
 LimitNOFILE=1048576
 TasksMax=infinity
 
-# acd must stay root: jailer needs chroot, mknod, setuid/setgid and cgroup
-# writes, and networking needs netns and nftables. Everything else is
-# denied.
-# CAP_SYS_PTRACE: adopting a VM after a restart re-pins its network
-# namespace from /proc/PID/ns/net, which needs ptrace access to the VMM (it
-# runs as its own uid). acd never attaches to processes.
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_MKNOD CAP_SYS_CHROOT CAP_KILL CAP_SYS_RESOURCE
+# acd runs without privileges: acvmm (acvmm.service) runs the VMs and their
+# network, and acd talks to it over /run/agent-comp/vmm.sock (helper.socket
+# in acd.yaml).
+User=agentcomp
+Group=agentcomp
+CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=yes
 ProtectSystem=strict
-# Jails live under data_dir: images, golden snapshots and jails must share
-# one mount for hard links, and ProtectSystem gives each path its own mount.
-ReadWritePaths=/var/lib/agent-comp /sys/fs/cgroup /run /var/run
+ReadWritePaths=/var/lib/agent-comp
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
 ProtectKernelLogs=yes
+ProtectControlGroups=yes
 ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 LockPersonality=yes
+MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
-UMask=0077
+SystemCallFilter=@system-service
+UMask=0027
 
 [Install]
 WantedBy=multi-user.target

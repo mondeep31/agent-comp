@@ -41,7 +41,13 @@ func CreateExt4(ctx context.Context, path string, sizeMiB int) error {
 // WriteFileAtomic replaces path with data so readers see either the old file
 // or the whole new one, even after a crash: it writes a temporary file in the
 // same directory, syncs it, renames it over path and syncs the directory.
-func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return WriteFileAtomicOwned(path, data, perm, -1, -1)
+}
+
+// WriteFileAtomicOwned is WriteFileAtomic with an owner for the new file
+// (-1 keeps the writer's), set before it replaces the old one.
+func WriteFileAtomicOwned(path string, data []byte, perm os.FileMode, uid, gid int) (err error) {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-")
 	if err != nil {
@@ -59,6 +65,12 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	if err := f.Chmod(perm); err != nil {
 		f.Close()
 		return err
+	}
+	if uid >= 0 || gid >= 0 {
+		if err := f.Chown(uid, gid); err != nil {
+			f.Close()
+			return err
+		}
 	}
 	if err := f.Sync(); err != nil {
 		f.Close()
@@ -78,9 +90,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	return d.Sync()
 }
 
-// LinkOrCopy hard links src to dst, copying when they are on different filesystems.
+// LinkOrCopy hard links src to dst, copying when they are on different
+// filesystems. src may be /proc/self/fd/N, which links the open file itself.
 func LinkOrCopy(src, dst string) error {
-	if err := os.Link(src, dst); err == nil {
+	if err := linkFollow(src, dst); err == nil {
 		return nil
 	}
 	return CloneFile(src, dst)

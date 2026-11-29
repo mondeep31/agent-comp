@@ -523,3 +523,34 @@ func TestStoppedAndDeletedSandboxesLeaveNoRecord(t *testing.T) {
 		t.Fatalf("state files left: %v", entries)
 	}
 }
+
+func TestAdoptedPausedSandboxKeepsItsSave(t *testing.T) {
+	f := adoptFixture(t)
+	f.opts.CheckpointPausedAfter = time.Millisecond
+	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
+	sb, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Pause(t.Context(), "alice", sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(f.opts.CheckpointDir, sb.ID, "meta.json")
+	waitFor(t, "the paused save", func() bool { _, err := os.Stat(meta); return err == nil })
+	vm := vmByID(t, f.src, sb.ID)
+	vms := len(f.src.VMs())
+
+	if n := f.crashAdopt(t); n != 1 {
+		t.Fatalf("adopted %d", n)
+	}
+	// The running VM was adopted; its save was not restored over it.
+	if len(f.src.VMs()) != vms || vm.Stopped() {
+		t.Fatalf("vms %d -> %d, adopted vm stopped=%v", vms, len(f.src.VMs()), vm.Stopped())
+	}
+	if _, err := os.Stat(meta); err != nil {
+		t.Fatalf("save of the adopted sandbox was dropped: %v", err)
+	}
+	if got, _ := f.m.Get("alice", sb.ID); got.State != sandbox.StatePaused {
+		t.Fatalf("state = %s", got.State)
+	}
+}

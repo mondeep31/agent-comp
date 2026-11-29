@@ -100,3 +100,10 @@ shutdown:
   # Also save a sandbox once it has stayed paused this long, so a crash or
   # host reboot brings it back paused. 0 disables.
   checkpoint_paused_after: 1m
+
+# acd runs without privileges as helper.user and asks acvmm, the privileged
+# VM helper (acvmm.service), to run VMs and their network over this socket.
+# Set socket to "" to run everything in acd as root instead (tests do).
+helper:
+  socket: /run/agent-comp/vmm.sock
+  user: agentcomp

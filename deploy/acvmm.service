@@ -1,0 +1,41 @@
+[Unit]
+Description=agent-comp VM helper (runs Firecracker for acd)
+Documentation=https://github.com/mondeep31/agent-comp
+After=network-online.target
+Wants=network-online.target
+Before=acd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/acvmm -config /etc/agent-comp/acd.yaml
+Restart=on-failure
+RestartSec=1s
+# VMs run in their own cgroups under /agent-comp, outside this unit, and
+# outlive acvmm: the next acvmm adopts them. Only the helper itself stops.
+KillMode=process
+TimeoutStopSec=20s
+LimitNOFILE=1048576
+TasksMax=infinity
+
+# acvmm is the only root part of agent-comp. jailer needs chroot, mknod,
+# setuid/setgid and cgroup writes; networking needs netns and nftables;
+# adopting a VM's namespace after a restart reads /proc/PID/ns/net of a VMM
+# running as its own uid (CAP_SYS_PTRACE; it never attaches to processes).
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_NET_ADMIN CAP_NET_RAW CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_MKNOD CAP_SYS_CHROOT CAP_KILL CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Jails, images and saved VMs must share one mount for hard links, and
+# ProtectSystem gives each listed path its own mount.
+ReadWritePaths=/var/lib/agent-comp /sys/fs/cgroup /run /var/run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

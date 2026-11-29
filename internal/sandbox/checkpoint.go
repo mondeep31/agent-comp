@@ -312,6 +312,14 @@ func (m *Manager) RestoreCheckpoints(ctx context.Context) int {
 			_ = os.RemoveAll(dir)
 			continue
 		}
+		// An adopted sandbox's VM is running: its save (of a paused
+		// sandbox) is kept for a later crash, not restored.
+		m.mu.Lock()
+		_, live := m.sandboxes[e.Name()]
+		m.mu.Unlock()
+		if live {
+			continue
+		}
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()

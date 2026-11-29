@@ -164,3 +164,24 @@ func TestAppendAndRemoveKeys(t *testing.T) {
 		t.Fatalf("mode after remove = %v", st.Mode())
 	}
 }
+
+func TestEditsKeepTheFilesMode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "api-keys")
+	_, line, _ := Generate("a")
+	if err := os.WriteFile(p, []byte(line+"\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	_, line2, _ := Generate("b")
+	if err := AppendKey(p, line2, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+		t.Fatalf("mode after append = %v", st.Mode())
+	}
+	if _, err := RemoveKeys(p, func(k KeyInfo) bool { return k.Name == "a" }); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+		t.Fatalf("mode after remove = %v", st.Mode())
+	}
+}

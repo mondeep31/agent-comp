@@ -364,6 +364,7 @@ func (p *Pool) RestoreAs(ctx context.Context, id string, snap *golden.Snapshot, 
 	}
 	vm, err := p.opts.Driver.Restore(ctx, vmm.RestoreSpec{
 		ID:       id,
+		Image:    key.Image,
 		Snapshot: snap.Files,
 		Machine:  key.Shape.Machine(),
 		Disks: vmm.Disks{

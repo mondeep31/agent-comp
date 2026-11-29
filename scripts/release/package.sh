@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Package a release into DIST (default dist/): the Linux server bundle, the
 # acctl client for each platform, and SHA256SUMS. Expects `make build
-# VERSION=...` to have run (bin/acd, bin/acctl, bin/acbench, bin/agentd).
+# VERSION=...` to have run (bin/acd, bin/acvmm, bin/acctl, bin/acbench, bin/agentd).
 #
 # Usage: scripts/release/package.sh v0.1.0 [DIST]
 set -euo pipefail
@@ -11,7 +11,7 @@ DIST="${2:-dist}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$REPO"
 
-for b in acd acctl acbench agentd; do
+for b in acd acvmm acctl acbench agentd; do
   [ -x "bin/$b" ] || { echo "missing bin/$b: run make build" >&2; exit 1; }
 done
 rm -rf "$DIST"
@@ -20,7 +20,7 @@ mkdir -p "$DIST"
 # Server bundle: the layout deploy/install.sh and images/*.sh expect.
 server="agent-comp-$TAG-linux-amd64"
 mkdir -p "$DIST/$server/bin" "$DIST/$server/scripts" "$DIST/$server/bench"
-cp bin/acd bin/acctl bin/acbench bin/agentd "$DIST/$server/bin/"
+cp bin/acd bin/acvmm bin/acctl bin/acbench bin/agentd "$DIST/$server/bin/"
 cp -r deploy images "$DIST/$server/"
 cp -r scripts/host "$DIST/$server/scripts/"
 cp bench/charts.py "$DIST/$server/bench/"

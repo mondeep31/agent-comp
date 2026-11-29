@@ -80,10 +80,22 @@ sudo deploy/install.sh
 ```
 
 `install.sh` is safe to re-run. It installs the binaries and the systemd
-units, creates `/etc/agent-comp/acd.yaml` from `deploy/acd.example.yaml` and
-an empty `/etc/agent-comp/api-keys` if they do not exist, restarts acd and
-waits for `/healthz`. It never overwrites an existing config, key file or
-tunnel token.
+units, creates the `agentcomp` system user, `/etc/agent-comp/acd.yaml` from
+`deploy/acd.example.yaml` and an empty `/etc/agent-comp/api-keys` if they do
+not exist, restarts acvmm and acd, and waits for `/healthz`. It never
+overwrites an existing config, key file or tunnel token, and running
+sandboxes survive it.
+
+acd runs as the unprivileged user `agentcomp`, with no capabilities, a
+system call filter and no access to devices or other users' files. The only
+root process is `acvmm` (`acvmm.service`), a small helper that runs the VMs
+and their networks for acd and answers a fixed set of requests on
+`/run/agent-comp/vmm.sock`, which only `agentcomp` and root may use. It
+derives every path itself, never follows a link acd could have planted, and
+hands vsock connections to acd as file descriptors, so guest traffic never
+passes through it. The `api-keys` file is `root:agentcomp 0640`. To run
+everything in acd as root instead (no helper), set `helper.socket: ""` and
+run acd as root.
 
 The first create for each (image, shape) builds a golden snapshot (about
 3.5 s). acd builds the default shape at startup and fills the warm pool, so
@@ -270,7 +282,7 @@ uid ranges, so they run safely next to the production acd.
 
 | Task | Command |
 | --- | --- |
-| Logs | `journalctl -u acd -f` (JSON, one request id per line) |
+| Logs | `journalctl -u acd -u acvmm -f` (JSON, one request id per line) |
 | Metrics | `curl -s 127.0.0.1:9464/metrics` on the host |
 | Reload keys | `sudo systemctl reload acd` |
 | Upgrade | `git pull && make build && sudo deploy/install.sh` |
@@ -278,13 +290,14 @@ uid ranges, so they run safely next to the production acd.
 
 ### Restarting
 
-Restarting acd, or acd crashing, does not stop sandboxes. Firecracker runs
-each VM in its own PID namespace, detached from acd, and acd keeps a state
-file per sandbox in `data_dir/state`. A new acd process adopts every VM that
-is still running: it checks each one's pid, uid and cgroup, takes over its
-network namespace and serves it under the same id, owner, state, TTL and
-metadata. With `shutdown.mode: auto` (the default) this is what a restart
-does.
+Restarting acd or acvmm, or either one crashing, does not stop sandboxes.
+Firecracker runs each VM in its own PID namespace, detached from both, and
+acd keeps a state file per sandbox in `data_dir/state`. A new acvmm adopts
+every VM still running (it checks each one's pid, start time, uid and
+cgroup and takes over its network namespace), and a new acd adopts its
+sandboxes from acvmm and serves them under the same id, owner, state, TTL
+and metadata. With `shutdown.mode: auto` (the default) this is what a
+restart does.
 
 - Nothing in the guest pauses: processes keep running, and the guest's own
   network connections stay open. A `systemctl restart acd` takes about a

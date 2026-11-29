@@ -78,6 +78,8 @@ network:
   cidr: 10.203.0.0/16
 auth:
   api_keys_file: $DATA/api-keys
+# Run the VMs in this acd, as root, rather than through acvmm.
+helper: {socket: ""}
 shutdown:
   mode: checkpoint
   timeout: 15m

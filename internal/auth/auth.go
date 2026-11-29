@@ -232,7 +232,18 @@ func AppendKey(path, line, comment string) error {
 	if _, err := parse(bufio.NewScanner(strings.NewReader(text))); err != nil {
 		return fmt.Errorf("auth: %s: %w", path, err)
 	}
-	return storage.WriteFileAtomic(path, []byte(text), 0o600)
+	return writeKeysFile(path, []byte(text))
+}
+
+// writeKeysFile replaces the keys file, keeping its mode and owner: the
+// installer lets an unprivileged acd read it through its group.
+func writeKeysFile(path string, data []byte) error {
+	mode, uid, gid := os.FileMode(0o600), -1, -1
+	if st, err := os.Stat(path); err == nil {
+		mode = st.Mode().Perm()
+		uid, gid = fileOwner(st)
+	}
+	return storage.WriteFileAtomicOwned(path, data, mode, uid, gid)
 }
 
 // RemoveKeys deletes the keys in path that match, keeping every other line
@@ -260,7 +271,7 @@ func RemoveKeys(path string, match func(KeyInfo) bool) ([]KeyInfo, error) {
 	if len(removed) == 0 {
 		return nil, nil
 	}
-	if err := storage.WriteFileAtomic(path, []byte(strings.Join(kept, "")), 0o600); err != nil {
+	if err := writeKeysFile(path, []byte(strings.Join(kept, ""))); err != nil {
 		return nil, fmt.Errorf("auth: %w", err)
 	}
 	return removed, nil

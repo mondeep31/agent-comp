@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/mondeep31/agent-comp/internal/api"
@@ -100,6 +101,23 @@ func (d *Daemon) Close(ctx context.Context) error {
 		errs = append(errs, c(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// goldenHeadroom covers golden builds that run alongside a full host.
+const goldenHeadroom = 4
+
+// MaxVMs is how many VMs the driver must have room for.
+func MaxVMs(cfg config.Config) int {
+	return cfg.Limits.MaxSandboxes + cfg.TotalPoolSize() + goldenHeadroom
+}
+
+// VMRoots are the directories saved VMs live in, by the names acvmm knows.
+func VMRoots(cfg config.Config) map[string]string {
+	return map[string]string{
+		"golden":      filepath.Join(cfg.DataDir, "golden"),
+		"snapshots":   filepath.Join(cfg.DataDir, "snapshots"),
+		"checkpoints": filepath.Join(cfg.DataDir, "checkpoints"),
+	}
 }
 
 func newAPI(d *Daemon) {

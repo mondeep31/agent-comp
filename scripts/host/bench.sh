@@ -76,6 +76,8 @@ network:
   cidr: 10.201.0.0/16
 auth:
   api_keys_file: $DATA/api-keys
+# Run the VMs in this acd, as root, rather than through acvmm.
+helper: {socket: ""}
 EOF
 key=$("$BIN/acctl" keygen -append "$DATA/api-keys" bench 2>/dev/null)
 

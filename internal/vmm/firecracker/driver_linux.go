@@ -627,7 +627,7 @@ func (m *jailedVM) Resume(ctx context.Context) error {
 
 // Save writes the paused VM to dst.Dir; see vmm.VM.
 func (m *jailedVM) Save(ctx context.Context, dst vmm.SavedVM, takeOverlay bool) error {
-	if err := os.Mkdir(dst.Dir, 0o700); err != nil {
+	if err := os.Mkdir(dst.Dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	if err := m.snapshot(ctx, dst.Files()); err != nil {

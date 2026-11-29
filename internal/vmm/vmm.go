@@ -63,7 +63,10 @@ type Disks struct {
 
 // BootSpec describes a VM that is cold booted from a kernel.
 type BootSpec struct {
-	ID       string
+	ID string
+	// Image names the configured image Kernel and RootfsBase come from; a
+	// remote driver resolves the paths itself from the name.
+	Image    string
 	Kernel   string
 	BootArgs string
 	Machine  Machine
@@ -102,7 +105,9 @@ func (s SavedVM) Path(name string) string { return s.Dir + "/" + name }
 // RestoreSpec describes a VM restored from a snapshot. Machine shape, kernel and
 // boot args come from the snapshot.
 type RestoreSpec struct {
-	ID       string
+	ID string
+	// Image names the image the snapshot was taken from.
+	Image    string
 	Snapshot SnapshotFiles
 	Machine  Machine
 	Disks    Disks
@@ -142,7 +147,7 @@ type VM interface {
 	ID() string
 	Pause(ctx context.Context) error
 	Resume(ctx context.Context) error
-	// Save writes a paused VM to dst.Dir, which must not exist yet: its
+	// Save writes a paused VM to dst.Dir, which must be new or empty: its
 	// state, memory and base disk link, and its writable disk, copied or,
 	// with takeOverlay, moved (the VM must then be stopped next).
 	Save(ctx context.Context, dst SavedVM, takeOverlay bool) error

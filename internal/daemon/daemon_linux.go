@@ -17,11 +17,10 @@ import (
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 	"github.com/mondeep31/agent-comp/internal/vmm"
 	"github.com/mondeep31/agent-comp/internal/vmm/firecracker"
+	"github.com/mondeep31/agent-comp/internal/vmm/remote"
 )
 
 const (
-	// goldenHeadroom covers golden builds that run alongside a full host.
-	goldenHeadroom = 4
 	// goldenReadyTimeout covers a cold boot plus, for display images, the
 	// desktop session start and a snapshot of a larger memory file.
 	goldenReadyTimeout = 90 * time.Second
@@ -61,39 +60,11 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	}()
 
 	fc := cfg.Firecracker
-	driver, err := firecracker.New(firecracker.Options{
-		FirecrackerBin: fc.Binary,
-		JailerBin:      fc.JailerBinary,
-		ChrootBase:     fc.ChrootBase,
-		UIDBase:        fc.UIDBase,
-		CgroupParent:   fc.CgroupParent,
-		MaxVMs:         cfg.Limits.MaxSandboxes + cfg.TotalPoolSize() + goldenHeadroom,
-		MemoryMaxMiB:   fc.CgroupMemoryMaxMiB,
-		CPUWeight:      fc.CgroupCPUWeight,
-		// Every mode keeps leftover VMs to adopt at startup: a crash
-		// leaves them running whatever the shutdown mode.
-		Adopt:  true,
-		Logger: log,
-	})
+	driver, netProvider, err := vmBackend(ctx, cfg, log)
 	if err != nil {
-		return nil, fmt.Errorf("vmm driver: %w", err)
+		return nil, err
 	}
-
-	var netProvider vmm.NetworkProvider
-	if cfg.Network.Enabled {
-		n := cfg.Network
-		ncfg, err := network.ParseConfig(n.Instance, n.CIDR, n.Uplink, n.Nameservers, n.DenyCIDRs, cfg.Limits.NetBandwidthMbps)
-		if err != nil {
-			return nil, err
-		}
-		p, err := network.New(ctx, ncfg, log, driver.Adoptable()...)
-		if err != nil {
-			return nil, fmt.Errorf("network: %w", err)
-		}
-		netProvider = p
-	} else {
-		log.Warn("sandbox networking is disabled")
-	}
+	adopter := driver.(vmm.Adopter) //nolint:forcetypeassert // both backends adopt
 
 	images := make([]golden.Image, 0, len(cfg.Images))
 	specs := map[string]sandbox.ImageSpec{}
@@ -168,8 +139,8 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	})
 	d.manager.RestoreCheckpoints(ctx)
 	d.manager.DropStaleRecords()
-	for _, id := range driver.ReleaseUnadopted(ctx) {
-		if netProvider != nil {
+	for _, id := range adopter.ReleaseUnadopted(ctx) {
+		if _, local := netProvider.(*network.Provider); local {
 			_ = netProvider.Detach(ctx, id)
 		}
 	}
@@ -201,4 +172,52 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	newAPI(d)
 	log.Info("acd ready", "images", len(images), "warm", cfg.TotalPoolSize(), "network", cfg.Network.Enabled, "keys", keys.Len())
 	return d, nil
+}
+
+// vmBackend runs VMs in this process, or, with helper.socket set, in acvmm.
+func vmBackend(ctx context.Context, cfg config.Config, log *slog.Logger) (vmm.Driver, vmm.NetworkProvider, error) {
+	if cfg.Helper.Socket != "" {
+		c, err := remote.Dial(ctx, cfg.Helper.Socket, VMRoots(cfg))
+		if err != nil {
+			return nil, nil, err
+		}
+		log.Info("running vms through acvmm", "socket", cfg.Helper.Socket)
+		if n := c.Network(); n != nil {
+			return c, n, nil
+		}
+		log.Warn("sandbox networking is disabled")
+		return c, nil, nil
+	}
+	fc := cfg.Firecracker
+	driver, err := firecracker.New(firecracker.Options{
+		FirecrackerBin: fc.Binary,
+		JailerBin:      fc.JailerBinary,
+		ChrootBase:     fc.ChrootBase,
+		UIDBase:        fc.UIDBase,
+		CgroupParent:   fc.CgroupParent,
+		MaxVMs:         MaxVMs(cfg),
+		MemoryMaxMiB:   fc.CgroupMemoryMaxMiB,
+		CPUWeight:      fc.CgroupCPUWeight,
+		// Every mode keeps leftover VMs to adopt at startup: a crash
+		// leaves them running whatever the shutdown mode.
+		Adopt:  true,
+		Logger: log,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("vmm driver: %w", err)
+	}
+	if !cfg.Network.Enabled {
+		log.Warn("sandbox networking is disabled")
+		return driver, nil, nil
+	}
+	n := cfg.Network
+	ncfg, err := network.ParseConfig(n.Instance, n.CIDR, n.Uplink, n.Nameservers, n.DenyCIDRs, cfg.Limits.NetBandwidthMbps)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := network.New(ctx, ncfg, log, driver.Adoptable()...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("network: %w", err)
+	}
+	return driver, p, nil
 }
