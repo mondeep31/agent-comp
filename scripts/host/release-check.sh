@@ -6,7 +6,8 @@
 # Every release is tagged only after this passes on its bundle.
 #
 # Usage: sudo scripts/host/release-check.sh agent-comp-vX.Y.Z-linux-amd64.tar.gz
-# Optional: KEEP=1 leaves the instance installed for inspection.
+# Optional: KEEP=1 leaves the instance installed for inspection;
+# DESKTOP_IMAGE=path checks a new desktop image (default: the installed one).
 set -uo pipefail
 
 TARBALL="${1:?usage: release-check.sh BUNDLE.tar.gz}"
@@ -72,7 +73,7 @@ images:
   - {name: base, kernel: $IMAGES/vmlinux, rootfs: $IMAGES/base.ext4}
   - name: desktop
     kernel: $IMAGES/vmlinux
-    rootfs: $IMAGES/desktop.ext4
+    rootfs: ${DESKTOP_IMAGE:-$IMAGES/desktop.ext4}
     display: {width: 1280, height: 800}
     sandbox: {memory_mib: 1024}
     pool_size: 0

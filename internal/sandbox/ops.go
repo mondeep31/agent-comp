@@ -11,6 +11,7 @@ import (
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/guest"
 )
 
@@ -79,7 +80,8 @@ func (m *Manager) ExecStart(req *ExecRequest, stdin bool) (*agentdv1.ExecStart, 
 }
 
 // Exec runs a command to completion and captures its output.
-func (m *Manager) Exec(ctx context.Context, owner, id string, req *ExecRequest) (*ExecResult, error) {
+func (m *Manager) Exec(ctx context.Context, owner, id string, req *ExecRequest) (_ *ExecResult, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionExec, Sandbox: id, Detail: audit.CommandDigest(commandText(req))}, &err)
 	start, err := m.ExecStart(req, req.Stdin != "")
 	if err != nil {
 		return nil, err
@@ -120,6 +122,7 @@ func (m *Manager) Exec(ctx context.Context, owner, id string, req *ExecRequest) 
 // StartExec starts an interactive command with stdin attached. Call done once
 // the process has finished; until then the sandbox counts as active.
 func (m *Manager) StartExec(ctx context.Context, owner, id string, req *ExecRequest, stdout, stderr io.Writer) (p *guest.Process, done func(), err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionExec, Sandbox: id, Detail: "stream " + audit.CommandDigest(commandText(req))}, &err)
 	start, err := m.ExecStart(req, true)
 	if err != nil {
 		return nil, nil, err
@@ -254,7 +257,8 @@ func (m *Manager) ListDir(ctx context.Context, owner, id, p string) ([]FileEntry
 }
 
 // ReadFile streams a file to w. The limit is the configured max_file_bytes.
-func (m *Manager) ReadFile(ctx context.Context, owner, id, p string, w io.Writer) (FileEntry, error) {
+func (m *Manager) ReadFile(ctx context.Context, owner, id, p string, w io.Writer) (_ FileEntry, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionReadFile, Sandbox: id, Detail: activity.Truncate(p, 256)}, &err)
 	if err := checkPath(p); err != nil {
 		return FileEntry{}, err
 	}
@@ -277,7 +281,8 @@ func (m *Manager) ReadFile(ctx context.Context, owner, id, p string, w io.Writer
 }
 
 // WriteFile replaces (or appends to) a file, creating parent directories.
-func (m *Manager) WriteFile(ctx context.Context, owner, id, p string, mode uint32, appendTo bool, r io.Reader) (FileEntry, error) {
+func (m *Manager) WriteFile(ctx context.Context, owner, id, p string, mode uint32, appendTo bool, r io.Reader) (_ FileEntry, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionWriteFile, Sandbox: id, Detail: activity.Truncate(p, 256)}, &err)
 	if err := checkPath(p); err != nil {
 		return FileEntry{}, err
 	}

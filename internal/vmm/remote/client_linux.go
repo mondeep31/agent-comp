@@ -36,9 +36,10 @@ type Client struct {
 }
 
 var (
-	_ vmm.Driver          = (*Client)(nil)
-	_ vmm.Adopter         = (*Client)(nil)
-	_ vmm.NetworkProvider = (*Network)(nil)
+	_ vmm.Driver           = (*Client)(nil)
+	_ vmm.Adopter          = (*Client)(nil)
+	_ vmm.NetworkProvider  = (*Network)(nil)
+	_ vmm.EgressRestricter = (*Network)(nil)
 )
 
 // Dial connects to acvmm at socket and checks it answers. roots maps root
@@ -239,6 +240,12 @@ func (n *Network) Detach(ctx context.Context, id string) error {
 }
 
 func (n *Network) KernelArgs() string { return n.c.args }
+
+// Restrict asks acvmm to limit a VM's egress to the given names.
+func (n *Network) Restrict(ctx context.Context, id string, allow []string) error {
+	_, err := n.c.call(ctx, request{Op: opRestrict, ID: id, Allow: allow})
+	return err
+}
 
 func (c *Client) kept() []string {
 	var ids []string

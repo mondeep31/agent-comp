@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -344,6 +345,20 @@ func (c *Client) Events(ctx context.Context, id string, after uint64, limit int)
 	}
 	var out api.EventList
 	return &out, c.json(ctx, http.MethodGet, sb(id, "/events"), q, nil, &out)
+}
+
+// Audit returns the key's audit entries at or after since (zero: the last
+// day), oldest first.
+func (c *Client) Audit(ctx context.Context, since time.Time, limit int) (*api.AuditList, error) {
+	q := url.Values{}
+	if !since.IsZero() {
+		q.Set("since", since.UTC().Format(time.RFC3339))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	var out api.AuditList
+	return &out, c.json(ctx, http.MethodGet, "/v1/audit", q, nil, &out)
 }
 
 // FollowEvents streams a sandbox's activity after seq `after` to fn until ctx

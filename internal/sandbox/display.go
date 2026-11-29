@@ -8,6 +8,7 @@ import (
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/config"
 )
 
@@ -199,6 +200,7 @@ func region(r []int, d *config.Display) (*agentdv1.Region, error) {
 
 // Computer runs one computer-use action.
 func (m *Manager) Computer(ctx context.Context, owner, id string, a *ComputerAction) (_ *ComputerResult, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionComputer, Sandbox: id, Detail: a.Action}, &err)
 	d, err := m.display(owner, id)
 	if err != nil {
 		return nil, err

@@ -72,7 +72,21 @@ xdotool mousemove 640 400 click 1 mousemove 0 0
 sleep 1
 touch /tmp/.agent-comp-warmed
 X
-  chmod 0755 "$root/etc/agent-comp/desktop/session" "$root/etc/agent-comp/desktop/ready"
+  # Run by agentd when a clone of the golden snapshot takes its identity.
+  # Every clone restores the same browser process with the same open tab,
+  # whose renderer's JavaScript RNG state (Math.random) is identical across
+  # clones; the kernel RNG is reseeded at restore, but that state is not. A
+  # new tab gets a renderer started now, seeded from the fresh kernel pool;
+  # closing the old one leaves the agent a single blank tab.
+  cat >"$root/etc/agent-comp/desktop/reseed" <<'X'
+#!/bin/sh
+xdotool search --onlyvisible --class chromium >/dev/null || exit 0
+xdotool key --delay 30 ctrl+t
+sleep 0.3
+xdotool key --delay 30 ctrl+1 ctrl+w
+X
+  chmod 0755 "$root/etc/agent-comp/desktop/session" "$root/etc/agent-comp/desktop/ready" \
+    "$root/etc/agent-comp/desktop/reseed"
 
   # Managed policy: no sign-in prompts, update checks or background chatter.
   install -d -m 0755 "$root/etc/chromium/policies/managed"

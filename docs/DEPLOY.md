@@ -254,6 +254,31 @@ acctl create
 or connect an MCP client to `https://computers.example.com/v1/mcp` (see
 [MCP.md](MCP.md)).
 
+## Audit log
+
+acd keeps a durable record of what each key did in `data_dir/audit`, one
+JSON-lines file per UTC day (`audit.retention`, default 90 days): creates,
+deletes, pauses, snapshots, commands, file reads and writes, screen actions,
+human control, and stops and revocations by acd itself (key `system`).
+Commands are recorded as their length and a short hash, never their text;
+file contents never. Each entry carries the request ID from the API log.
+A key sees its own entries with `acctl audit` (`GET /v1/audit`); root reads
+the files directly.
+
+## Egress allowlists
+
+By default a sandbox reaches the internet but nothing on the host's
+networks (`network.deny_cidrs`). `egress.keys` narrows that per key name to
+listed hosts and domains (`*.example.com`). Such a sandbox's DNS, to any
+server, is redirected to a resolver acvmm runs in its namespace, which
+answers only the listed names; the namespace firewall then admits only the
+addresses those answers contained, for the record's TTL (at least 30 s, at
+most an hour). Other names fail to resolve, and hard-coded addresses and
+other resolvers are unreachable. Filtering is by address: an allowed host's
+address is reachable on any port, and a CDN address shared with other sites
+admits those too. Allowlists apply when a sandbox starts (create, fork,
+restore); edit the config and restart acd to change them for new sandboxes.
+
 ## Releasing
 
 A release is tagged only after CI passes on its commit **and** its bundle

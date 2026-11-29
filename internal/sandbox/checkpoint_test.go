@@ -361,8 +361,11 @@ func TestCleanCheckpointReusesThePausedSave(t *testing.T) {
 	}
 	meta := filepath.Join(f.opts.CheckpointDir, sb.ID, "meta.json")
 	waitFor(t, "the checkpoint", func() bool { _, err := os.Stat(meta); return err == nil })
+	// Count snapshots of the VMs that existed before the restart: the
+	// restored VM gets its own paused save later, which is expected.
+	before := f.src.VMs()
 	snaps := 0
-	for _, vm := range f.src.VMs() {
+	for _, vm := range before {
 		snaps += vm.Snapshots()
 	}
 
@@ -371,7 +374,7 @@ func TestCleanCheckpointReusesThePausedSave(t *testing.T) {
 		t.Fatalf("checkpoint err = %v, restored = %d", cerr, n)
 	}
 	after := 0
-	for _, vm := range f.src.VMs() {
+	for _, vm := range before {
 		after += vm.Snapshots()
 	}
 	if after != snaps {

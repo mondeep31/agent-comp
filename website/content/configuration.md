@@ -109,6 +109,24 @@ shutdown:
   # host reboot brings it back paused. 0 disables.
   checkpoint_paused_after: 1m
 
+# A durable log of what each API key did (data_dir/audit, one file per day):
+# creates, deletes, commands (as length and hash, never text), file writes,
+# screen actions, human control, stops and revocations. GET /v1/audit and
+# acctl audit show a key its own entries.
+audit:
+  enabled: true
+  retention: 2160h  # 90 days
+
+# Limit some keys' sandboxes to named hosts. Their DNS goes to a resolver in
+# the sandbox's namespace that answers only these names, and their firewall
+# admits only the addresses it answered with (for the record's TTL, at least
+# 30 s), so other names, other resolvers and hard-coded IPs do not work. Keys
+# not listed keep the default policy. Changes apply to new sandboxes.
+# egress:
+#   keys:
+#     ci-smoke:
+#       allow: [pypi.org, files.pythonhosted.org, "*.github.com"]
+
 # acd runs without privileges as helper.user and asks acvmm, the privileged
 # VM helper (acvmm.service), to run VMs and their network over this socket.
 # Set socket to "" to run everything in acd as root instead (tests do).

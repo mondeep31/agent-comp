@@ -16,6 +16,9 @@ pub async fn apply(req: Configure, state: &State) -> Result<(), AgentError> {
     }
     if !req.hostname.is_empty() {
         set_hostname(&req.hostname)?;
+        // A new identity means a clone of a snapshot: let the image refresh
+        // userspace state it shares with every other clone.
+        crate::display::reseed().await;
     }
     if let Some(net) = &req.network {
         apply_network(net).await?;

@@ -591,10 +591,10 @@ func TestSnapshotFork(t *testing.T) {
 	if got := f.m.ListSnapshots("alice"); len(got) != 1 {
 		t.Fatalf("ListSnapshots = %v", got)
 	}
-	if err := f.m.DeleteSnapshot("alice", snap.ID); err != nil {
+	if err := f.m.DeleteSnapshot(t.Context(), "alice", snap.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.m.DeleteSnapshot("alice", snap.ID); !errors.Is(err, sandbox.ErrNotFound) {
+	if err := f.m.DeleteSnapshot(t.Context(), "alice", snap.ID); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("second DeleteSnapshot: %v", err)
 	}
 }
@@ -671,7 +671,7 @@ func TestSnapshotsSurviveRestart(t *testing.T) {
 	if got := readFile(t, f.m, "alice", fork.ID, "/work/state"); got != "v1" {
 		t.Fatalf("forked file = %q", got)
 	}
-	if err := f.m.DeleteSnapshot("alice", snap.ID); err != nil {
+	if err := f.m.DeleteSnapshot(t.Context(), "alice", snap.ID); err != nil {
 		t.Fatal(err)
 	}
 	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
@@ -798,5 +798,59 @@ func TestRevokeOwnerRemovesOnlyThatOwner(t *testing.T) {
 	f.restart(t, func(m *sandbox.Manager) { m.Close(t.Context()) })
 	if n := len(f.m.ListSnapshots("alice")); n != 0 {
 		t.Errorf("revoked snapshot came back after restart: %d", n)
+	}
+}
+
+func TestEgressAllowlistFollowsTheOwnerKey(t *testing.T) {
+	var mu sync.Mutex
+	restricted := map[string][]string{}
+	f := newFixture(t, func(o *sandbox.Options) {
+		o.Egress = map[string][]string{"ci": {"pypi.org"}}
+		o.Restrict = func(_ context.Context, id string, allow []string) error {
+			mu.Lock()
+			restricted[id] = allow
+			mu.Unlock()
+			return nil
+		}
+	})
+	ci, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "ci"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := f.m.Snapshot(t.Context(), "ci", ci.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "ci", FromSnapshot: snap.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(restricted[ci.ID], []string{"pypi.org"}) || !slices.Equal(restricted[fork.ID], []string{"pypi.org"}) {
+		t.Fatalf("restricted = %v", restricted)
+	}
+	if _, ok := restricted[open.ID]; ok {
+		t.Fatal("an unlisted key's sandbox was restricted")
+	}
+}
+
+func TestEgressRestrictionFailureFailsTheCreate(t *testing.T) {
+	f := newFixture(t, func(o *sandbox.Options) {
+		o.Egress = map[string][]string{"ci": {"pypi.org"}}
+		o.Restrict = func(context.Context, string, []string) error { return errors.New("nft failed") }
+	})
+	// A sandbox that should be restricted must never run unrestricted.
+	if _, err := f.m.Create(t.Context(), sandbox.CreateRequest{Owner: "ci"}); err == nil {
+		t.Fatal("create succeeded although the restriction failed")
+	}
+	for _, vm := range f.src.VMs() {
+		if !vm.Stopped() {
+			t.Errorf("vm %s left running", vm.ID())
+		}
 	}
 }

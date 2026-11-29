@@ -365,6 +365,12 @@ func (m *Manager) restoreOne(ctx context.Context, id, dir string) (err error) {
 	if err != nil {
 		return fmt.Errorf("restoring vm: %w", err)
 	}
+	if rerr := m.restrictEgress(ctx, id, info.Owner); rerr != nil {
+		sctx, cancel := stopContext(ctx)
+		defer cancel()
+		_ = inst.Destroy(sctx)
+		return rerr
+	}
 	defer func() {
 		if err != nil {
 			sctx, cancel := stopContext(ctx)

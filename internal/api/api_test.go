@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/api"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/client"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/golden"
@@ -54,7 +56,13 @@ func setup(t *testing.T, tweak func(*config.Limits, *api.Options)) *env {
 	}
 	src := guesttest.NewSource(dir)
 	src.Displays = map[string]*agentdv1.Display{"desktop": {Width: 1280, Height: 800, Ready: true}}
+	auditLog, err := audit.Open(filepath.Join(dir, "audit"), 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Audit = auditLog
 	m, err := sandbox.New(sandbox.Options{
+		Audit:  auditLog,
 		Source: src,
 		Images: map[string]sandbox.ImageSpec{
 			"base": {Rootfs: "/images/base.ext4", Shape: golden.Shape{VCPU: cfg.Sandbox.VCPU, MemoryMiB: cfg.Sandbox.MemoryMiB, DiskMiB: cfg.Sandbox.DiskMiB}},
@@ -461,5 +469,56 @@ func TestObservedScreenshot(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("observe=maybe: %d", resp.StatusCode)
+	}
+}
+
+func TestAuditRecordsActionsPerKey(t *testing.T) {
+	e := setup(t, nil)
+	ctx := t.Context()
+	info, err := e.alice.Create(ctx, &api.CreateSandboxRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.alice.Exec(ctx, info.ID, &sandbox.ExecRequest{Command: "echo secret-token-123"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.alice.WriteFile(ctx, info.ID, "/work/a.txt", 0o644, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.bob.Get(ctx, info.ID); err == nil {
+		t.Fatal("bob read alice's sandbox")
+	}
+	// A failed action is recorded with its error.
+	if err := e.bob.Delete(ctx, info.ID); err == nil {
+		t.Fatal("bob deleted alice's sandbox")
+	}
+	if err := e.alice.Delete(ctx, info.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := e.alice.Audit(ctx, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	for _, en := range list.Entries {
+		if en.Key != "alice" || en.Sandbox != info.ID || en.RequestID == "" || en.Error != "" {
+			t.Errorf("alice's entry = %+v", en)
+		}
+		actions = append(actions, en.Action)
+		if strings.Contains(en.Detail, "secret") {
+			t.Errorf("command text recorded: %q", en.Detail)
+		}
+	}
+	want := []string{audit.ActionCreate, audit.ActionExec, audit.ActionWriteFile, audit.ActionDelete}
+	if !slices.Equal(actions, want) {
+		t.Fatalf("alice's actions = %v, want %v", actions, want)
+	}
+	bobs, err := e.bob.Audit(ctx, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bobs.Entries) != 1 || bobs.Entries[0].Action != audit.ActionDelete || bobs.Entries[0].Error == "" {
+		t.Fatalf("bob's entries = %+v", bobs.Entries)
 	}
 }

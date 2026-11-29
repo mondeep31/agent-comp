@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/mondeep31/agent-comp/internal/network/dnsallow"
 )
 
 type Config struct {
@@ -30,6 +32,37 @@ type Config struct {
 	Activity      Activity        `yaml:"activity"`
 	Shutdown      Shutdown        `yaml:"shutdown"`
 	Helper        Helper          `yaml:"helper"`
+	Audit         Audit           `yaml:"audit"`
+	Egress        Egress          `yaml:"egress"`
+}
+
+// Egress limits what some keys' sandboxes may reach. Keys not listed keep
+// the default: the internet, minus network.deny_cidrs.
+type Egress struct {
+	Keys map[string]KeyEgress `yaml:"keys"`
+}
+
+// KeyEgress is one key's allowlist: host names ("pypi.org") and domains
+// ("*.github.com"). Its sandboxes resolve only these names, and reach only
+// the addresses those lookups returned.
+type KeyEgress struct {
+	Allow []string `yaml:"allow"`
+}
+
+// EgressAllow maps each restricted key name to its allowlist.
+func (c *Config) EgressAllow() map[string][]string {
+	out := map[string][]string{}
+	for name, k := range c.Egress.Keys {
+		out[name] = k.Allow
+	}
+	return out
+}
+
+// Audit configures the per-key audit log in data_dir/audit.
+type Audit struct {
+	Enabled bool `yaml:"enabled"`
+	// Retention is how long day files are kept; 0 keeps them forever.
+	Retention time.Duration `yaml:"retention"`
 }
 
 // Helper splits acd in two: a privileged helper, acvmm, runs the VMs and
@@ -253,6 +286,7 @@ func Default() Config {
 		Auth:     Auth{APIKeysFile: "/etc/agent-comp/api-keys"}, //nolint:gosec // a path, not a credential
 		Activity: Activity{MaxEvents: 1000},
 		Helper:   Helper{Socket: "/run/agent-comp/vmm.sock", User: "agentcomp"},
+		Audit:    Audit{Enabled: true, Retention: 90 * 24 * time.Hour},
 		Shutdown: Shutdown{Mode: ShutdownAuto, Timeout: 2 * time.Minute, Concurrency: 2, CheckpointPausedAfter: time.Minute},
 	}
 }
@@ -392,6 +426,13 @@ func (c *Config) Validate() error {
 	}
 	check(c.Shutdown.Timeout > 0, "shutdown.timeout must be > 0")
 	check(c.Shutdown.Concurrency >= 1, "shutdown.concurrency must be >= 1")
+	check(c.Audit.Retention >= 0, "audit.retention must be >= 0")
+	for name, k := range c.Egress.Keys {
+		check(len(k.Allow) > 0, "egress.keys.%s.allow is empty: list hosts, or remove the key to leave it unrestricted", name)
+		_, err := dnsallow.ParseRules(k.Allow)
+		check(err == nil, "egress.keys.%s: %v", name, err)
+		check(c.Network.Enabled, "egress.keys needs network.enabled")
+	}
 	if c.Helper.Socket != "" {
 		check(c.Helper.User != "", "helper.user is required with helper.socket")
 	}

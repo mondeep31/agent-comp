@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/auth"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/golden"
@@ -101,6 +102,11 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Audit.Enabled {
+		if d.audit, err = audit.Open(filepath.Join(cfg.DataDir, "audit"), cfg.Audit.Retention, log); err != nil {
+			return nil, fmt.Errorf("audit: %w", err)
+		}
+	}
 	d.manager, err = sandbox.New(sandbox.Options{
 		Source:         vms,
 		Images:         specs,
@@ -116,6 +122,9 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		CheckpointDir:         filepath.Join(cfg.DataDir, "checkpoints"),
 		CheckpointConcurrency: cfg.Shutdown.Concurrency,
 		CheckpointPausedAfter: cfg.Shutdown.CheckpointPausedAfter,
+		Audit:                 d.audit,
+		Egress:                cfg.EgressAllow(),
+		Restrict:              restrictFunc(netProvider),
 		Logger:                log,
 		Events:                d.metrics.SandboxEvent,
 	})
@@ -168,7 +177,7 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (_ *Daemon, e
 		}
 		return nil
 	}
-	d.closers = []func(context.Context) error{closeManager, vms.Close}
+	d.closers = []func(context.Context) error{closeManager, vms.Close, func(context.Context) error { return d.audit.Close() }}
 	newAPI(d)
 	log.Info("acd ready", "images", len(images), "warm", cfg.TotalPoolSize(), "network", cfg.Network.Enabled, "keys", keys.Len())
 	return d, nil
@@ -215,9 +224,19 @@ func vmBackend(ctx context.Context, cfg config.Config, log *slog.Logger) (vmm.Dr
 	if err != nil {
 		return nil, nil, err
 	}
+	ncfg.StateDir = EgressDir(cfg)
 	p, err := network.New(ctx, ncfg, log, driver.Adoptable()...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("network: %w", err)
 	}
 	return driver, p, nil
+}
+
+// restrictFunc returns how to restrict a VM's egress, or nil without
+// networking.
+func restrictFunc(n vmm.NetworkProvider) func(context.Context, string, []string) error {
+	if r, ok := n.(vmm.EgressRestricter); ok {
+		return r.Restrict
+	}
+	return nil
 }

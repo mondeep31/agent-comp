@@ -73,6 +73,7 @@ Watching:
   ui [-addr 127.0.0.1:PORT] [-no-open]
                                 open a local web UI with live screens of your sandboxes
   events [-f] [-after SEQ] ID   show what happened in a sandbox (-f: keep following)
+  audit [-since DURATION]       what this key did (default: the last 24h)
 
   version
 `
@@ -236,6 +237,8 @@ func run(ctx context.Context, args []string) error {
 		return screenshot(ctx, c, args)
 	case "events":
 		return events(ctx, c, args)
+	case "audit":
+		return auditLog(ctx, c, args)
 	case "computer":
 		if len(args) < 2 || len(args) > 3 {
 			return errors.New("usage: acctl computer ID ACTION [JSON]")
@@ -389,5 +392,33 @@ func screenshot(ctx context.Context, c *client.Client, args []string) error {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "wrote %s (%dx%d, %d bytes)\n", name, img.Width, img.Height, len(img.Data))
+	return nil
+}
+
+func auditLog(ctx context.Context, c *client.Client, args []string) error {
+	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
+	since := fs.Duration("since", 24*time.Hour, "how far back")
+	limit := fs.Int("limit", 1000, "most entries")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	list, err := c.Audit(ctx, time.Now().Add(-*since), *limit)
+	if err != nil {
+		return err
+	}
+	for _, e := range list.Entries {
+		target := e.Sandbox
+		if e.Snapshot != "" {
+			target = strings.TrimSpace(target + " " + e.Snapshot)
+		}
+		line := fmt.Sprintf("%s  %-8s %-15s %s", e.Time.Local().Format(time.DateTime), e.Key, e.Action, target)
+		if e.Detail != "" {
+			line += "  " + e.Detail
+		}
+		if e.Error != "" {
+			line += "  error: " + e.Error
+		}
+		fmt.Println(line)
+	}
 	return nil
 }

@@ -447,6 +447,13 @@ func (s *Server) call(ctx context.Context, req request) (result, error) {
 		}
 		return result{rep: reply{Network: n}}, err
 
+	case opRestrict:
+		r, ok := s.opts.Network.(vmm.EgressRestricter)
+		if !ok {
+			return result{}, errors.New("egress restrictions need networking")
+		}
+		return result{}, r.Restrict(ctx, req.ID, req.Allow)
+
 	case opDetach:
 		if s.opts.Network == nil {
 			return result{}, nil

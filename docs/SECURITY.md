@@ -34,6 +34,10 @@ automated test, ⏳ open.
 | Disk bandwidth limit (`limits.disk_bandwidth_mibps`) | 🔶 | driver rate limiter |
 | Stale jails and cgroups are removed at startup | 🔶 | `cleanupStale` |
 | Snapshot clones get a fresh hostname, clock and entropy mixed into the guest RNG | ✅ | `sandbox.configure`, `TestSnapshotFork` |
+| The guest kernel reseeds its RNG at restore, before any of our code runs (Firecracker's VMGenID device; dmesg: "crng reseeded due to virtual machine fork"), so clones never share kernel random state | ✅ | `TestClonesHaveDistinctRandomness` |
+| Desktop clones get a fresh browser renderer at identity time (the image's `reseed` hook), so pages do not share JavaScript RNG state (`Math.random`) across clones; `crypto.getRandomValues` reads the reseeded kernel | ✅ | `images/profiles/desktop.sh`, checked on three clones |
+| Per-key audit log of every mutating action, restart-safe, without command text or file contents | ✅ | `internal/audit`, `TestAuditRecordsActionsPerKey` |
+| Per-key egress allowlists by host name, through a per-sandbox resolver and a firewall that admits only answered addresses | ✅ | `internal/network/dnsallow`, `TestSandboxEgressPolicy/allowlist_limits_egress_to_named_hosts` |
 | Resumed sandboxes get the host clock and fresh entropy again | ✅ | `sandbox.syncClock`, `TestResumeResyncsClock` |
 | Host memory budget for live sandboxes (`limits.max_committed_memory_mib`) and a cap on all VMs together (`firecracker.cgroup_memory_max_mib`, `cgroup_cpu_weight`) | ✅ | `TestMemoryBudget`, driver |
 
@@ -117,17 +121,14 @@ automated test, ⏳ open.
 - acvmm still runs as root with broad capabilities (jailer needs them). A
   compromised acd can ask it to start, stop and save VMs within the configured
   limits, but nothing else.
-- Snapshot clones share the golden VM's guest kernel RNG state until
-  `Configure` mixes in fresh entropy, a few milliseconds after resume.
-  VMGenID support in the guest kernel would reseed it at resume.
-- Egress allowlists per key (only `pypi.org`, `github.com`, …) and per-key
-  bandwidth accounting.
+- Per-key bandwidth accounting.
+- Egress allowlists filter by address: a CDN address shared by an allowed
+  host and other sites admits those sites too.
 - Image signing and an SBOM for `base.ext4` and `desktop.ext4`.
-- Desktop clones start from one golden snapshot with Chromium already
-  running, so they share its in-process state (profile identity, the
-  browser's userspace RNG state) until it reseeds. Kernel entropy is mixed in
-  at restore, but process-level CSPRNGs are not. Starting the browser after
-  restore instead costs about 5.6 s per sandbox on the dev host.
+- Desktop clones share the browser process from the golden snapshot (its
+  profile and in-memory state). Its renderers' JavaScript RNG is handled
+  (see above), but other long-lived processes in a golden image keep any
+  userspace random state they had.
 - A persistent audit log of API actions per key.
 - The per-VM cgroups live under a top-level `agent-comp` cgroup instead of a
   systemd-delegated subtree.

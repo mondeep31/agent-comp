@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
@@ -77,12 +78,45 @@ func (s *Server) listSnapshots(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SnapshotList{Snapshots: s.m.ListSnapshots(Owner(r.Context()))})
 }
 
+// listAudit returns the caller's audit entries: what its key did, and what
+// acd did to its resources (stops, revocations).
+func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Audit == nil {
+		writeError(w, http.StatusNotFound, "not_found", "the audit log is disabled")
+		return
+	}
+	since := time.Now().Add(-24 * time.Hour)
+	if v := r.URL.Query().Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid", "since must be an RFC 3339 time")
+			return
+		}
+		since = t
+	}
+	limit := 1000
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			writeError(w, http.StatusBadRequest, "invalid", "limit must be in [1, 10000]")
+			return
+		}
+		limit = n
+	}
+	entries, err := s.opts.Audit.Query(r.Context(), Owner(r.Context()), since, limit)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, AuditList{Entries: entries})
+}
+
 func (s *Server) listImages(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, ImageList{Images: s.m.Images()})
 }
 
 func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) {
-	if err := s.m.DeleteSnapshot(Owner(r.Context()), r.PathValue("id")); err != nil {
+	if err := s.m.DeleteSnapshot(r.Context(), Owner(r.Context()), r.PathValue("id")); err != nil {
 		s.fail(w, r, err)
 		return
 	}

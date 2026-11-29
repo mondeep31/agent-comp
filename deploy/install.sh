@@ -75,8 +75,10 @@ install -m 0755 "$REPO_ROOT/bin/acd" "$REPO_ROOT/bin/acvmm" "$REPO_ROOT/bin/acct
 # shares the saved-VM directories with it (it sets their group on start).
 chgrp "$USER_" "$ETC/api-keys"
 chmod 0640 "$ETC/api-keys"
-install -d -m 0750 -o "$USER_" -g "$USER_" "$DATA/state"
-chown -R "$USER_:$USER_" "$DATA/state"
+for d in state audit; do
+  install -d -m 0750 -o "$USER_" -g "$USER_" "$DATA/$d"
+  chown -R "$USER_:$USER_" "$DATA/$d"
+done
 # Metadata files acd writes next to saved VMs. The VM files themselves stay
 # root's: acvmm reads them, and one is a link to a shared image.
 for d in snapshots checkpoints golden; do

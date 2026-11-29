@@ -160,7 +160,7 @@ func TestControlExpiresWithoutHeartbeat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctl, err := f.m.TakeControl("alice", desk.ID)
+	ctl, err := f.m.TakeControl(t.Context(), "alice", desk.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

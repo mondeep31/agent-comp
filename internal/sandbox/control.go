@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/audit"
 )
 
 // ControlTTL is how long a human keeps control of a screen without a
@@ -42,7 +43,8 @@ func (m *Manager) holdsLocked(sb *sandbox, holder string) bool {
 
 // TakeControl gives a person the screen: until they release it or stop
 // sending heartbeats, agents' input actions fail with ErrHumanControl.
-func (m *Manager) TakeControl(owner, id string) (Control, error) {
+func (m *Manager) TakeControl(ctx context.Context, owner, id string) (_ Control, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionTakeControl, Sandbox: id}, &err)
 	if _, err := m.display(owner, id); err != nil {
 		return Control{}, err
 	}
@@ -79,7 +81,8 @@ func (m *Manager) Heartbeat(owner, id, holder string) (Control, error) {
 }
 
 // ReleaseControl hands the screen back to agents.
-func (m *Manager) ReleaseControl(owner, id, holder string) error {
+func (m *Manager) ReleaseControl(ctx context.Context, owner, id, holder string) (err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionReleaseControl, Sandbox: id}, &err)
 	sb, err := m.lookup(owner, id)
 	if err != nil {
 		return err

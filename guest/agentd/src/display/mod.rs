@@ -16,6 +16,33 @@ pub mod x11;
 use std::fmt;
 use std::path::Path;
 
+/// Run by the image when a clone takes its identity, as the desktop user:
+/// processes started before the snapshot (a browser and its open pages)
+/// carry the same userspace random state in every clone, and this hook
+/// replaces them. The kernel RNG itself is reseeded at restore (`VMGenID`).
+pub const RESEED: &str = "/etc/agent-comp/desktop/reseed";
+
+/// Runs the image's reseed hook, if any, bounded so a broken hook cannot
+/// stall Configure. Failures are logged, never returned: the sandbox works
+/// without it.
+pub async fn reseed() {
+    #[cfg(target_os = "linux")]
+    {
+        if !Path::new(RESEED).exists() {
+            return;
+        }
+        let cmd = session::desktop_command(RESEED);
+        let mut cmd = tokio::process::Command::from(cmd);
+        cmd.kill_on_drop(true);
+        match tokio::time::timeout(std::time::Duration::from_secs(5), cmd.status()).await {
+            Ok(Ok(s)) if s.success() => {}
+            Ok(Ok(s)) => eprintln!("agentd: {RESEED} exited with {s}"),
+            Ok(Err(e)) => eprintln!("agentd: running {RESEED}: {e}"),
+            Err(_) => eprintln!("agentd: {RESEED} timed out"),
+        }
+    }
+}
+
 /// The X display every desktop guest uses.
 pub const DISPLAY: &str = ":0";
 /// Written by the session supervisor, read by the server.

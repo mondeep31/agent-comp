@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/metrics"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
@@ -47,6 +48,8 @@ type Options struct {
 	Extra map[string]http.Handler
 	// Metrics is optional.
 	Metrics *metrics.Metrics
+	// Audit serves GET /v1/audit; nil makes it 404.
+	Audit *audit.Log
 }
 
 type Server struct {
@@ -126,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 		"GET /v1/snapshots":                 s.listSnapshots,
 		"GET /v1/images":                    s.listImages,
 		"DELETE /v1/snapshots/{id}":         s.deleteSnapshot,
+		"GET /v1/audit":                     s.listAudit,
 	} {
 		route(v1, pattern, h)
 	}
@@ -199,7 +203,8 @@ func (s *Server) recoverAndLog(next http.Handler) http.Handler {
 		ri := &reqInfo{route: "unmatched"}
 		id := requestID(r)
 		w.Header().Set("X-Request-Id", id)
-		r = r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri))
+		ctx := context.WithValue(r.Context(), reqInfoKey{}, ri)
+		r = r.WithContext(sandbox.WithRequestID(ctx, id))
 		defer func() {
 			v := recover()
 			if v != nil && v != http.ErrAbortHandler { //nolint:errorlint // sentinel compared by identity, as net/http does

@@ -187,6 +187,41 @@ func TestSandboxEgressPolicy(t *testing.T) {
 		})
 	}
 
+	// A key with an egress allowlist: its sandbox resolves and reaches only
+	// the listed names, and cannot get around that with another resolver or
+	// a hard-coded address.
+	t.Run("allowlist limits egress to named hosts", func(t *testing.T) {
+		r := acquire()
+		defer func() { _ = r.Destroy(context.WithoutCancel(ctx)) }()
+		if err := netp.Restrict(ctx, r.ID, []string{"example.com", "*.wikipedia.org"}); err != nil {
+			t.Fatal(err)
+		}
+		for name, c := range map[string]struct {
+			script string
+			ok     bool
+		}{
+			"allowed host":         {"curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://example.com/", true},
+			"allowed domain":       {"curl -sS -o /dev/null --max-time 10 https://en.wikipedia.org/", true},
+			"other host":           {"curl -sS -o /dev/null --max-time 5 https://github.com/", false},
+			"lookup of other host": {"getent hosts github.com", false},
+			"other resolver":       {"getent hosts github.com 8.8.8.8 || nslookup github.com 8.8.8.8", false},
+			"hard-coded address":   {"curl -sS -o /dev/null --max-time 5 -k https://140.82.112.3/", false},
+			// Filtering is by address: a resolved address is reachable on
+			// any port, whatever name a client claims (a known limit).
+			"address of allowed host": {"timeout 5 bash -c \"exec 3<>/dev/tcp/$(getent hosts example.com | head -1 | cut -d' ' -f1)/443\"", true},
+			"metadata still blocked":  {"timeout 3 bash -c 'exec 3<>/dev/tcp/169.254.169.254/80'", false},
+		} {
+			code, out := sh(ctx, t, r, c.script)
+			if (code == 0) != c.ok {
+				t.Errorf("%s: exit %d (want ok=%v): %q", name, code, c.ok, out)
+			}
+		}
+		// The other sandbox is unaffected.
+		if code, out := sh(ctx, t, b, "curl -sS -o /dev/null --max-time 10 https://github.com/"); code != 0 {
+			t.Errorf("unrestricted sandbox lost egress: %q", out)
+		}
+	})
+
 	// A sandbox checkpointed across an acd restart comes back under the same
 	// id in a new namespace, which must carry the same policy.
 	t.Run("policy holds after checkpoint restore", func(t *testing.T) {

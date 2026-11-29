@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Added:** a per-key audit log (`data_dir/audit`, `GET /v1/audit`, `acctl audit`): every mutating action with its key, resource, outcome and request ID, kept across restarts for `audit.retention` (default 90 days). Commands are recorded as length and hash, never text.
+- **Added:** per-key egress allowlists (`egress.keys.NAME.allow`): a listed key's sandboxes resolve only the named hosts and domains through a resolver in their namespace, and reach only the addresses it answered with.
+- **Added:** desktop clones replace the browser renderer carried in the golden snapshot when they take their identity, so pages no longer share JavaScript RNG state (`Math.random`) across clones. A KVM test checks that the guest kernel reseeds its RNG at restore (VMGenID).
+
 - **Added:** `scripts/host/release-check.sh` (`make release-check`) installs a release bundle with its own `install.sh` as a separate instance under the real systemd units and checks it end to end, including restarts and `kill -9` of both processes; releases are tagged only after it passes. `install.sh` gained `INSTANCE=NAME` for such side-by-side instances.
 
 ## v0.3.2 (2026-11-29)

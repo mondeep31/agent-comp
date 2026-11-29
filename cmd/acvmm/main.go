@@ -89,6 +89,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		ncfg.StateDir = daemon.EgressDir(cfg)
 		if netProvider, err = network.New(ctx, ncfg, log, driver.Adoptable()...); err != nil {
 			return fmt.Errorf("network: %w", err)
 		}

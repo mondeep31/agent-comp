@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mondeep31/agent-comp/internal/api"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/auth"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/mcpserver"
@@ -30,6 +31,7 @@ type Daemon struct {
 	manager *sandbox.Manager
 	handler http.Handler
 	metrics *metrics.Metrics
+	audit   *audit.Log
 	// closers run in order on Close.
 	closers []func(context.Context) error
 	cancel  context.CancelFunc
@@ -111,6 +113,10 @@ func MaxVMs(cfg config.Config) int {
 	return cfg.Limits.MaxSandboxes + cfg.TotalPoolSize() + goldenHeadroom
 }
 
+// EgressDir keeps restricted sandboxes' egress policies for whoever runs
+// their network (acvmm, or acd itself), so a restart restores them.
+func EgressDir(cfg config.Config) string { return filepath.Join(cfg.DataDir, "egress") }
+
 // VMRoots are the directories saved VMs live in, by the names acvmm knows.
 func VMRoots(cfg config.Config) map[string]string {
 	return map[string]string{
@@ -130,5 +136,6 @@ func newAPI(d *Daemon) {
 		Logger:            d.log,
 		Extra:             map[string]http.Handler{"/v1/mcp": mcpserver.HTTPHandler(mcpServer)},
 		Metrics:           d.metrics,
+		Audit:             d.audit,
 	}).Handler()
 }

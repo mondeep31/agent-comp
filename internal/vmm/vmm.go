@@ -116,6 +116,14 @@ type RestoreSpec struct {
 	Resume bool
 }
 
+// EgressRestricter limits a VM's outbound traffic to named hosts.
+type EgressRestricter interface {
+	// Restrict lets the VM reach only the given names ("host" or
+	// "*.domain"), resolved through a resolver in its namespace. It applies
+	// to a VM that is attached but has not run any user code yet.
+	Restrict(ctx context.Context, id string, allow []string) error
+}
+
 // Adoptable is a VM a previous process left running.
 type Adoptable struct {
 	ID string

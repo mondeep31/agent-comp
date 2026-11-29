@@ -35,6 +35,7 @@ const (
 	opDetach    = "net_detach"
 	opNetArgs   = "net_kernel_args"
 	opPing      = "ping"
+	opRestrict  = "net_restrict"
 )
 
 // request is one call. Paths are never sent: Root names one of the
@@ -61,6 +62,8 @@ type request struct {
 	Port uint32 `json:"port,omitempty"`
 	// ReleaseUnadopted: the VMs acd keeps.
 	Keep []string `json:"keep,omitempty"`
+	// Restrict: the names the VM may reach.
+	Allow []string `json:"allow,omitempty"`
 }
 
 // reply is the answer to a request. A DialVsock reply carries the socket as

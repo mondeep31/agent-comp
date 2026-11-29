@@ -58,7 +58,7 @@ func TestNamespaceRulesDenyBeforeAccept(t *testing.T) {
 	rules := nsRules(l, []netip.Prefix{
 		netip.MustParsePrefix("100.64.0.0/10"),
 		netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
-	})
+	}, false)
 	for _, want := range []string{
 		"elements = { 100.64.0.0/10 }",
 		"elements = { fd7a:115c:a1e0::/48 }",
@@ -110,5 +110,27 @@ func TestInstancesDoNotOverlap(t *testing.T) {
 	}
 	if _, err := ParseConfig("Bad!", "10.0.0.0/16", "", nil, nil, 0); err == nil {
 		t.Fatal("bad instance accepted")
+	}
+}
+
+func TestRestrictedNamespaceRulesAllowOnlyResolvedAddresses(t *testing.T) {
+	a, _ := newAllocator("", netip.MustParsePrefix("10.200.0.0/16"))
+	l, _ := a.allocate("sb-1")
+	rules := nsRules(l, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, true)
+	for _, want := range []string{
+		"set allow4 {\n\t\ttype ipv4_addr; flags timeout;",
+		`iifname "tap0" ip daddr 172.16.0.1 udp dport 5353 accept`,
+		`iifname "tap0" udp dport 53 dnat ip to 172.16.0.1:5353`,
+		"ip daddr @allow4 counter accept",
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("rules missing %q:\n%s", want, rules)
+		}
+	}
+	if strings.Contains(rules, `oifname "`+l.nsIf+`" counter accept`) {
+		t.Errorf("restricted rules still accept all egress:\n%s", rules)
+	}
+	if strings.Index(rules, "@deny4") > strings.Index(rules, "@allow4 counter accept") {
+		t.Error("the deny list must still come first")
 	}
 }

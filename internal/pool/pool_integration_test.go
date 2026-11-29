@@ -3,11 +3,13 @@
 package pool_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -184,4 +186,85 @@ func summary(d []time.Duration) string {
 	return fmt.Sprintf("min %v p50 %v max %v (n=%d)",
 		s[0].Round(100*time.Microsecond), s[len(s)/2].Round(100*time.Microsecond),
 		s[len(s)-1].Round(100*time.Microsecond), len(s))
+}
+
+// TestClonesHaveDistinctRandomness restores the same golden snapshot twice
+// and reads each guest's kernel RNG before acd configures it (no host
+// entropy mixed in yet). Firecracker's VMGenID device makes the guest kernel
+// reseed on restore, so the clones must already differ and say why. If a
+// kernel or Firecracker change drops VMGenID, this fails.
+func TestClonesHaveDistinctRandomness(t *testing.T) {
+	ci := testenv.CI(t)
+	agentd, err := os.ReadFile(filepath.Join(testenv.RepoRoot(), "bin", "agentd"))
+	if err != nil {
+		t.Skipf("bin/agentd missing (make build-agentd): %v", err)
+	}
+	kernel := "/var/lib/agent-comp/images/vmlinux"
+	if _, err := os.Stat(kernel); err != nil {
+		// The CI kernel may lack the VMGenID driver; the image kernel is
+		// what sandboxes run.
+		t.Skipf("image kernel missing: %v", err)
+	}
+	dir := t.TempDir()
+	rootfs := filepath.Join(dir, "rootfs.ext4")
+	testenv.Rootfs(t, ci, rootfs, map[string]testenv.File{
+		"/usr/local/bin/agentd": {Data: agentd, Mode: 0o755},
+	})
+	d, err := firecracker.New(firecracker.Options{
+		FirecrackerBin: "/usr/local/bin/firecracker",
+		JailerBin:      "/usr/local/bin/jailer",
+		ChrootBase:     filepath.Join(dir, "jail"),
+		UIDBase:        322000,
+		CgroupParent:   "agent-comp-test-rng",
+		MaxVMs:         4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := golden.New(golden.Options{
+		Driver: d, Dir: filepath.Join(dir, "golden"), FirecrackerBin: "/usr/local/bin/firecracker",
+		Images: []golden.Image{{Name: "ci", Kernel: kernel, Rootfs: rootfs}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := pool.New(pool.Options{Driver: d, Snapshots: g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	key := golden.Key{Image: "ci", Shape: golden.Shape{VCPU: 1, MemoryMiB: 256, DiskMiB: 512}}
+	seen := map[string]bool{}
+	for i := range 2 {
+		inst, err := p.Acquire(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inst.Guest.WaitReady(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if _, err := inst.Guest.Run(ctx, &agentdv1.ExecStart{Argv: []string{
+			"sh", "-c",
+			"head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n'; echo; dmesg | grep -c 'reseeded due to virtual machine fork'",
+		}},
+			nil, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		_ = inst.Destroy(ctx)
+		lines := strings.Fields(out.String())
+		if len(lines) != 2 {
+			t.Fatalf("clone %d: output %q", i, out.String())
+		}
+		if lines[1] == "0" {
+			t.Errorf("clone %d: the kernel did not reseed on restore (no VMGenID?)", i)
+		}
+		if seen[lines[0]] {
+			t.Fatalf("clone %d read the same random bytes as an earlier clone: %s", i, lines[0])
+		}
+		seen[lines[0]] = true
+	}
+	_ = os.Remove(filepath.Join("/sys/fs/cgroup", "agent-comp-test-rng"))
 }

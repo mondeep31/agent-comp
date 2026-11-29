@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/sandbox"
 )
 
@@ -134,4 +135,9 @@ const (
 type WSActivity struct {
 	Type  string          `json:"type"`
 	Event *activity.Event `json:"event,omitempty"`
+}
+
+// AuditList is GET /v1/audit: the caller's audit entries, oldest first.
+type AuditList struct {
+	Entries []audit.Entry `json:"entries"`
 }

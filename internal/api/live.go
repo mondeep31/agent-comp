@@ -31,7 +31,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	owner, id := Owner(r.Context()), r.PathValue("id")
 	switch req.Action {
 	case "take":
-		c, err := s.m.TakeControl(owner, id)
+		c, err := s.m.TakeControl(r.Context(), owner, id)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -45,7 +45,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, c)
 	case "release":
-		if err := s.m.ReleaseControl(owner, id, req.Holder); err != nil {
+		if err := s.m.ReleaseControl(r.Context(), owner, id, req.Holder); err != nil {
 			s.fail(w, r, err)
 			return
 		}

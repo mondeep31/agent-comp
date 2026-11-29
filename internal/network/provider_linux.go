@@ -23,6 +23,7 @@ type Provider struct {
 	cfg   Config
 	alloc *allocator
 	log   *slog.Logger
+	res   resolvers
 }
 
 var _ vmm.NetworkProvider = (*Provider)(nil)
@@ -44,7 +45,12 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, keep ...vmm.Adoptabl
 			return nil, err
 		}
 	}
-	p := &Provider{cfg: cfg, alloc: alloc, log: log.With("component", "network")}
+	p := &Provider{cfg: cfg, alloc: alloc, log: log.With("component", "network"), res: resolvers{byID: map[string]context.CancelFunc{}}}
+	if cfg.StateDir != "" {
+		if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
 	kept := map[string]bool{}
 	for _, a := range keep {
 		if err := p.adopt(ctx, a); err != nil {
@@ -52,6 +58,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, keep ...vmm.Adoptabl
 			continue
 		}
 		kept[a.ID] = true
+		p.restoreResolver(ctx, a.ID)
 	}
 	p.cleanupStale(ctx, kept)
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o600); err != nil {
@@ -114,7 +121,7 @@ func (p *Provider) Attach(ctx context.Context, id string) (_ *vmm.Network, err e
 	}); err != nil {
 		return nil, fmt.Errorf("network: sysctls for %s: %w", id, err)
 	}
-	if err := run(ctx, nsRules(l, p.cfg.DenyCIDRs), "nsenter", "--net="+l.nsPath(), "--", "nft", "-f", "-"); err != nil {
+	if err := run(ctx, nsRules(l, p.cfg.DenyCIDRs, false), "nsenter", "--net="+l.nsPath(), "--", "nft", "-f", "-"); err != nil {
 		return nil, fmt.Errorf("network: rules for %s: %w", id, err)
 	}
 	return &vmm.Network{
@@ -127,6 +134,7 @@ func (p *Provider) Attach(ctx context.Context, id string) (_ *vmm.Network, err e
 
 // Detach deletes the namespace, which takes the veth pair and tap with it.
 func (p *Provider) Detach(ctx context.Context, id string) error {
+	p.stopResolver(id)
 	l, ok := p.alloc.get(id)
 	if !ok {
 		return nil

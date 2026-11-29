@@ -42,7 +42,10 @@ const (
 	GatewayMAC = "06:00:ac:10:00:01"
 	GuestCIDR  = "172.16.0.2/30"
 	GatewayIP  = "172.16.0.1"
-	nsIfPrefix = "acp"
+	// ResolverPort is where a restricted sandbox's DNS resolver listens, on
+	// the gateway address inside its namespace.
+	ResolverPort = 5353
+	nsIfPrefix   = "acp"
 )
 
 var instanceRe = regexp.MustCompile(`^[a-z0-9]{0,4}$`)
@@ -68,6 +71,8 @@ type Config struct {
 	DenyCIDRs   []netip.Prefix
 	// BandwidthMbps is applied by Firecracker per direction; 0 disables.
 	BandwidthMbps int
+	// StateDir keeps restricted VMs' egress policies across restarts.
+	StateDir string
 }
 
 // KernelArgs configures the guest's eth0 at first boot.
@@ -211,8 +216,11 @@ table inet %[4]s {
 `, hostIfPrefix(instance), uplink, cidr.Masked(), tableName(instance))
 }
 
-// nsRules runs inside one VM's namespace.
-func nsRules(l lease, deny []netip.Prefix) string {
+// nsRules runs inside one VM's namespace. With restricted set, the guest
+// may only reach addresses in the allow4 set, which the namespace's DNS
+// resolver fills (with timeouts) from the answers it hands out, and its DNS
+// must go to that resolver on the gateway address.
+func nsRules(l lease, deny []netip.Prefix, restricted bool) string {
 	var v4, v6 []string
 	for _, p := range deny {
 		if p.Addr().Is4() {
@@ -229,8 +237,16 @@ func nsRules(l lease, deny []netip.Prefix) string {
 	if len(v6) > 0 {
 		fmt.Fprintf(&sb, "\tset deny6 {\n\t\ttype ipv6_addr; flags interval; auto-merge;\n\t\telements = { %s }\n\t}\n", strings.Join(v6, ", "))
 	}
+	if restricted {
+		fmt.Fprintf(&sb, "\tset allow4 {\n\t\ttype ipv4_addr; flags timeout;\n\t}\n")
+	}
 	fmt.Fprintf(&sb, "\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n")
-	fmt.Fprintf(&sb, "\t\tiifname \"lo\" accept\n\t\tct state established,related accept\n\t\tcounter drop\n\t}\n")
+	fmt.Fprintf(&sb, "\t\tiifname \"lo\" accept\n\t\tct state established,related accept\n")
+	if restricted {
+		// DNS, redirected to the resolver below (see prerouting).
+		fmt.Fprintf(&sb, "\t\tiifname %q ip daddr %s udp dport %d accept\n", TapName, GatewayIP, ResolverPort)
+	}
+	fmt.Fprintf(&sb, "\t\tcounter drop\n\t}\n")
 	fmt.Fprintf(&sb, "\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n")
 	fmt.Fprintf(&sb, "\t\tiifname %q oifname %q ct state established,related counter accept\n", l.nsIf, TapName)
 	fmt.Fprintf(&sb, "\t\tiifname %q oifname %q meta nfproto ipv6 drop\n", TapName, l.nsIf)
@@ -240,9 +256,21 @@ func nsRules(l lease, deny []netip.Prefix) string {
 	if len(v6) > 0 {
 		fmt.Fprintf(&sb, "\t\tip6 daddr @deny6 counter drop\n")
 	}
-	fmt.Fprintf(&sb, "\t\tiifname %q oifname %q counter accept\n\t\tcounter drop\n\t}\n", TapName, l.nsIf)
+	if restricted {
+		// Only addresses the resolver handed out, and no other DNS.
+		fmt.Fprintf(&sb, "\t\tiifname %q oifname %q ip daddr @allow4 counter accept\n\t\tcounter drop\n\t}\n", TapName, l.nsIf)
+	} else {
+		fmt.Fprintf(&sb, "\t\tiifname %q oifname %q counter accept\n\t\tcounter drop\n\t}\n", TapName, l.nsIf)
+	}
 	// NAT replies are only translated back if a prerouting nat chain exists.
-	fmt.Fprintf(&sb, "\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n\t}\n")
+	fmt.Fprintf(&sb, "\tchain prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n")
+	if restricted {
+		// Every DNS query the guest sends, to any server, goes to the
+		// namespace's resolver. It listens on a high port, so binding it
+		// needs no privilege.
+		fmt.Fprintf(&sb, "\t\tiifname %q udp dport 53 dnat ip to %s:%d\n", TapName, GatewayIP, ResolverPort)
+	}
+	fmt.Fprintf(&sb, "\t}\n")
 	fmt.Fprintf(&sb, "\tchain postrouting {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n")
 	fmt.Fprintf(&sb, "\t\toifname %q ip saddr 172.16.0.0/30 snat ip to %s\n\t}\n}\n", l.nsIf, l.nsIP)
 	return sb.String()

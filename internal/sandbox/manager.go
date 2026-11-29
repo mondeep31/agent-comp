@@ -17,6 +17,7 @@ import (
 
 	agentdv1 "github.com/mondeep31/agent-comp/gen/go/agentcomp/agentd/v1"
 	"github.com/mondeep31/agent-comp/internal/activity"
+	"github.com/mondeep31/agent-comp/internal/audit"
 	"github.com/mondeep31/agent-comp/internal/config"
 	"github.com/mondeep31/agent-comp/internal/golden"
 	"github.com/mondeep31/agent-comp/internal/guest"
@@ -61,6 +62,12 @@ type Options struct {
 	// only a clean stop. The delay keeps the save (which holds the sandbox)
 	// out of the way of a quick pause and resume. Zero disables it.
 	CheckpointPausedAfter time.Duration
+	// Audit records what each key does; nil disables it.
+	Audit *audit.Log
+	// Egress limits the outbound traffic of each key's sandboxes to named
+	// hosts; keys not in it keep the default policy. Restrict applies it.
+	Egress   map[string][]string
+	Restrict func(ctx context.Context, id string, allow []string) error
 	// FreeBytes reports free disk space; nil uses the filesystem. For tests.
 	FreeBytes func(path string) (uint64, error)
 	Logger    *slog.Logger
@@ -334,7 +341,14 @@ func (m *Manager) reserve(owner string, memoryMiB int) (func(), error) {
 }
 
 // Create starts a sandbox and returns once agentd inside it is configured.
-func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
+func (m *Manager) Create(ctx context.Context, req CreateRequest) (info Info, err error) {
+	defer func() {
+		detail := req.Image
+		if req.FromSnapshot != "" {
+			detail = "fork " + req.FromSnapshot
+		}
+		m.audited(ctx, req.Owner, audit.Entry{Action: audit.ActionCreate, Sandbox: info.ID, Snapshot: req.FromSnapshot, Detail: detail}, &err)
+	}()
 	p, err := m.resolve(req)
 	if err != nil {
 		return Info{}, err
@@ -354,6 +368,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Info, error) {
 	}
 	if err != nil {
 		return Info{}, fmt.Errorf("starting vm: %w", err)
+	}
+	// Before configure: no command of the owner's can run until then.
+	if err := m.restrictEgress(ctx, inst.ID, req.Owner); err != nil {
+		_ = inst.Destroy(context.WithoutCancel(ctx))
+		return Info{}, err
 	}
 	if err := m.configure(ctx, inst, req.Env); err != nil {
 		_ = inst.Destroy(context.WithoutCancel(ctx))
@@ -452,6 +471,9 @@ func (m *Manager) stopLocked(ctx context.Context, sb *sandbox, reason string) {
 		m.log.Error("destroying sandbox vm", "id", sb.info.ID, "err", err)
 	}
 	m.log.Info("sandbox stopped", "id", sb.info.ID, "reason", reason)
+	if reason != "deleted" {
+		m.audited(ctx, audit.System, audit.Entry{Action: audit.ActionStop, Owner: sb.info.Owner, Sandbox: sb.info.ID, Detail: reason}, nil)
+	}
 	m.emit(Event{Sandbox: sb.info.ID, Owner: sb.info.Owner, From: from, To: StateStopped, Reason: reason})
 	sb.lifecycle(StateStopped, reason)
 	// Watchers' streams end here; the events stay readable while the record does.
@@ -602,7 +624,8 @@ func (m *Manager) pauseLocked(ctx context.Context, sb *sandbox, reason string) e
 }
 
 // Pause freezes a sandbox's vCPUs. Any later operation resumes it.
-func (m *Manager) Pause(ctx context.Context, owner, id string) (Info, error) {
+func (m *Manager) Pause(ctx context.Context, owner, id string) (_ Info, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionPause, Sandbox: id}, &err)
 	sb, err := m.lookup(owner, id)
 	if err != nil {
 		return Info{}, err
@@ -623,7 +646,8 @@ func (m *Manager) Pause(ctx context.Context, owner, id string) (Info, error) {
 	return m.view(sb), nil
 }
 
-func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
+func (m *Manager) Resume(ctx context.Context, owner, id string) (_ Info, err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionResume, Sandbox: id}, &err)
 	sb, err := m.lookup(owner, id)
 	if err != nil {
 		return Info{}, err
@@ -643,7 +667,8 @@ func (m *Manager) Resume(ctx context.Context, owner, id string) (Info, error) {
 }
 
 // Delete destroys the sandbox and forgets it.
-func (m *Manager) Delete(ctx context.Context, owner, id string) error {
+func (m *Manager) Delete(ctx context.Context, owner, id string) (err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionDelete, Sandbox: id}, &err)
 	sb, err := m.lookup(owner, id)
 	if err != nil {
 		return err
@@ -668,7 +693,10 @@ func (m *Manager) Delete(ctx context.Context, owner, id string) error {
 }
 
 // Snapshot captures a running or paused sandbox so new sandboxes can fork it.
-func (m *Manager) Snapshot(ctx context.Context, owner, id string) (SnapshotInfo, error) {
+func (m *Manager) Snapshot(ctx context.Context, owner, id string) (snapInfo SnapshotInfo, err error) {
+	defer func() {
+		m.audited(ctx, owner, audit.Entry{Action: audit.ActionSnapshot, Sandbox: id, Snapshot: snapInfo.ID}, &err)
+	}()
 	sb, err := m.lookup(owner, id)
 	if err != nil {
 		return SnapshotInfo{}, err
@@ -770,7 +798,8 @@ func (m *Manager) ListSnapshots(owner string) []SnapshotInfo {
 
 // DeleteSnapshot removes a snapshot. Sandboxes already forked from it keep
 // running: their VMs hold hard links to the snapshot files.
-func (m *Manager) DeleteSnapshot(owner, id string) error {
+func (m *Manager) DeleteSnapshot(ctx context.Context, owner, id string) (err error) {
+	defer m.audited(ctx, owner, audit.Entry{Action: audit.ActionDeleteSnapshot, Snapshot: id}, &err)
 	m.smu.Lock()
 	s := m.snapshots[id]
 	if s == nil || s.info.Owner != owner {
@@ -908,6 +937,10 @@ func (m *Manager) RevokeOwner(ctx context.Context, owner string) (sandboxes, sna
 	}
 	if sandboxes > 0 || len(dirs) > 0 {
 		m.log.Warn("removed a revoked owner's resources", "owner", owner, "sandboxes", sandboxes, "snapshots", len(dirs))
+		m.audited(ctx, audit.System, audit.Entry{
+			Action: audit.ActionRevoke, Owner: owner,
+			Detail: fmt.Sprintf("%d sandboxes, %d snapshots", sandboxes, len(dirs)),
+		}, nil)
 	}
 	return sandboxes, len(dirs)
 }

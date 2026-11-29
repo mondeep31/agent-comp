@@ -252,6 +252,15 @@ acctl events "$id"       # everything the log still holds
 acctl events -f "$id"    # and keep following
 ```
 
+## Audit
+
+`GET /v1/audit?since=RFC3339&limit=N` (default: the last 24 hours, 1000
+entries) returns `{"entries": [...]}`, oldest first: what the calling key
+did, and what acd did to its resources (`key: "system"`: TTL stops,
+revocations). Each entry has `time`, `key`, `action`, `sandbox` and/or
+`snapshot`, a short `detail` (an image, a file path, a screen action, or a
+command's length and hash), `error` for failed actions, and `request_id`.
+
 ## Snapshots
 
 A snapshot captures a sandbox's memory and disk. `POST /v1/sandboxes` with
